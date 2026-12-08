@@ -1,113 +1,61 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
-  Calendar,
+  CalendarDays,
   Check,
   CheckCircle2,
-  Clock,
   Copy,
   Download,
-  FileCheck2,
-  FileText,
-  Info,
   Loader2,
   MessageCircle,
-  Printer,
+  Minus,
+  Plus,
   QrCode,
   ShieldCheck,
   Sparkles,
   Tag,
   Upload,
-  UserPlus,
-  Users,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
 import type {
   BookingRecord,
-  DocumentCategory,
   Offer,
   ParticipantDraft,
   PaymentOption,
-  PdfTemplateType,
   ServiceItem,
   ServicePackage,
+  UploadedDocDraft,
   WebsiteSettings,
 } from '../types/models';
-import {
-  buildWhatsAppLink,
-  calculateBookingPrice,
-  calculateRentalDays,
-  formatINR,
-  prepareDocumentUpload,
-  pricingUnitLabel,
-} from '../lib/utils';
-import { generateBrandPdf, PDF_TEMPLATE_OPTIONS } from '../lib/pdfTemplates';
 import { submitCustomerBooking } from '../lib/firestoreService';
-import { useToast } from './Toast';
+import { generateBrandPdf } from '../lib/pdfTemplates';
+import {
+  compressPrivateDocument,
+  formatINR,
+  normalizeDigits,
+  todayIsoDate as todayIso,
+} from '../lib/utils';
+import { WhatsAppAppSelectorModal } from './bikeRental/WhatsAppAppSelectorModal';
 
 interface BookingModalProps {
+  isOpen?: boolean;
+  initialService: ServiceItem | null;
+  initialPackage?: ServicePackage | null;
   services: ServiceItem[];
   packages: ServicePackage[];
   offers: Offer[];
   settings: WebsiteSettings;
-  initialService: ServiceItem;
-  initialPackage: ServicePackage | null;
   onClose: () => void;
-  onTrackBooking: (bookingId: string, mobile: string) => void;
+  onTrackBooking?: (bookingId: string, mobile: string) => void;
+  onGoToTrack?: (bookingId: string) => void;
+  onGoToBikeRental?: () => void;
 }
 
-const DRAFT_STORAGE_KEY = 'rsyc_booking_draft_v2';
-const SUBMITTED_TOKENS_KEY = 'rsyc_submitted_booking_tokens';
+type SimpleStep = 'details' | 'summary' | 'payment' | 'success';
 
-const ID_OPTIONS = [
-  'Aadhaar Card',
-  'PAN Card',
-  'Driving Licence',
-  'Voter ID',
-  'Passport',
-  'Other Valid ID',
-];
-
-const SCOOTY_MODELS = [
-  'Honda Activa 6G',
-  'TVS NTorq 125',
-  'Suzuki Access 125',
-  'Honda Dio',
-  'Any Available Scooter',
-];
-
-const STAGES = [
-  { id: 1, label: 'Service' },
-  { id: 2, label: 'Details' },
-  { id: 3, label: 'Review' },
-  { id: 4, label: 'Payment' },
-  { id: 5, label: 'Confirmed' },
-] as const;
-
-function createEmptyParticipant(idx: number): ParticipantDraft {
-  return {
-    id: `p_${idx}_${Date.now()}`,
-    fullName: '',
-    age: '',
-    gender: '',
-    mobile: '',
-    idType: 'Aadhaar Card',
-    idNumber: '',
-    idFront: null,
-    idBack: null,
-    photo: null,
-    drivingLicence: null,
-  };
-}
-
-function createIdempotencyKey(): string {
-  return `rsyc_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
-}
-
-interface PreparedPaymentState {
+interface PreparedBooking {
   bookingId: string;
   lookupKey: string;
   subtotal: number;
@@ -119,1844 +67,1161 @@ interface PreparedPaymentState {
   qrDataUrl: string;
 }
 
+function addDaysIso(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function countDaysInclusive(start: string, end: string): number {
+  if (!start || !end) return 1;
+  const s = Date.parse(`${start}T00:00:00Z`);
+  const e = Date.parse(`${end}T00:00:00Z`);
+  if (Number.isNaN(s) || Number.isNaN(e) || e <= s) return 1;
+  return Math.max(1, Math.min(30, Math.round((e - s) / 86400000)));
+}
+
 export function BookingModal({
+  isOpen = true,
+  initialService,
+  initialPackage = null,
   services,
   packages,
   offers,
   settings,
-  initialService,
-  initialPackage,
   onClose,
   onTrackBooking,
+  onGoToTrack,
+  onGoToBikeRental,
 }: BookingModalProps) {
-  const { notify } = useToast();
-  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
-  const idempotencyKeyRef = useRef<string>(createIdempotencyKey());
-  const submissionInFlightRef = useRef<boolean>(false);
+  const activeServices = useMemo(() => services.filter((s) => s.active), [services]);
+  const minDate = todayIso();
 
-  // Restore non-sensitive saved draft if matching service
-  const savedDraft = useMemo(() => {
-    try {
-      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      return parsed && typeof parsed === 'object' ? parsed : null;
-    } catch {
-      return null;
-    }
-  }, []);
+  const [step, setStep] = useState<SimpleStep>('details');
+  const [selectedServiceId, setSelectedServiceId] = useState<string>('');
+  const [selectedPackageId, setSelectedPackageId] = useState<string>('');
 
-  const [selectedServiceId, setSelectedServiceId] = useState(initialService.id);
+  // Common simple fields (ONLY what is needed)
+  const [customerName, setCustomerName] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [bookingDate, setBookingDate] = useState(minDate);
+  const [endDate, setEndDate] = useState(addDaysIso(minDate, 1));
+  const [persons, setPersons] = useState(1);
+  const [optionalMessage, setOptionalMessage] = useState('');
+
+  // Service-specific ONLY when legally or operationally required
+  const [bungeeSafetyConfirmed, setBungeeSafetyConfirmed] = useState(false);
+  const [emergencyContact, setEmergencyContact] = useState('');
+  const [passengerDetailsNote, setPassengerDetailsNote] = useState('');
+  const [travelFrom, setTravelFrom] = useState('');
+  const [travelTo, setTravelTo] = useState('');
+  const [travelClass, setTravelClass] = useState('');
+  const [drivingLicenceDoc, setDrivingLicenceDoc] = useState<UploadedDocDraft | null>(null);
+  const [uploadingDl, setUploadingDl] = useState(false);
+
+  // Payment & promo
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedOffer, setAppliedOffer] = useState<Offer | null>(null);
+  const [promoMsg, setPromoMsg] = useState('');
+  const [paymentOption, setPaymentOption] = useState<PaymentOption>('full');
+
+  const [idempotencyKey, setIdempotencyKey] = useState(
+    () => `bk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
+  );
+  const [prepared, setPrepared] = useState<PreparedBooking | null>(null);
+  const [savedBooking, setSavedBooking] = useState<BookingRecord | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [copiedId, setCopiedId] = useState(false);
+  const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+
+  // Reset modal state whenever opened for a service
+  useEffect(() => {
+    if (!isOpen) return;
+    const svc = initialService || activeServices[0] || null;
+    setStep('details');
+    setSelectedServiceId(svc?.id || '');
+    setSelectedPackageId(initialPackage?.id || '');
+    setCustomerName('');
+    setMobile('');
+    setBookingDate(minDate);
+    setEndDate(addDaysIso(minDate, 1));
+    setPersons(1);
+    setOptionalMessage('');
+    setBungeeSafetyConfirmed(false);
+    setEmergencyContact('');
+    setPassengerDetailsNote('');
+    setTravelFrom('');
+    setTravelTo('');
+    setTravelClass('');
+    setDrivingLicenceDoc(null);
+    setPromoInput('');
+    setAppliedOffer(null);
+    setPromoMsg('');
+    setPrepared(null);
+    setSavedBooking(null);
+    setError('');
+    setIdempotencyKey(`bk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
+  }, [isOpen, initialService, activeServices, minDate]);
+
   const service = useMemo(
-    () => services.find((s) => s.id === selectedServiceId) || initialService,
-    [services, selectedServiceId, initialService]
+    () => activeServices.find((s) => s.id === selectedServiceId) || activeServices[0] || null,
+    [activeServices, selectedServiceId],
   );
 
   const servicePackages = useMemo(
-    () => packages.filter((p) => p.serviceId === service.id && p.active),
-    [packages, service.id]
+    () =>
+      service
+        ? packages.filter((p) => p.active && p.serviceId === service.id)
+        : [],
+    [packages, service],
   );
 
-  const [selectedPackageId, setSelectedPackageId] = useState<string>(initialPackage?.id || '');
   useEffect(() => {
-    const exists = servicePackages.some((p) => p.id === selectedPackageId);
-    if (!exists) {
-      setSelectedPackageId(servicePackages[0]?.id || '');
+    if (servicePackages.length > 0) {
+      if (!servicePackages.some((p) => p.id === selectedPackageId)) {
+        setSelectedPackageId(servicePackages[0].id);
+      }
+    } else {
+      setSelectedPackageId('');
     }
   }, [servicePackages, selectedPackageId]);
 
   const selectedPackage = useMemo(
     () => servicePackages.find((p) => p.id === selectedPackageId) || null,
-    [servicePackages, selectedPackageId]
+    [servicePackages, selectedPackageId],
   );
 
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const [customerName, setCustomerName] = useState<string>(
-    typeof savedDraft?.customerName === 'string' ? savedDraft.customerName : ''
-  );
-  const [mobile, setMobile] = useState<string>(
-    typeof savedDraft?.mobile === 'string' ? savedDraft.mobile : ''
-  );
-  const [whatsapp, setWhatsapp] = useState<string>(
-    typeof savedDraft?.whatsapp === 'string' ? savedDraft.whatsapp : ''
-  );
-  const [email, setEmail] = useState<string>(
-    typeof savedDraft?.email === 'string' ? savedDraft.email : ''
-  );
-  const [adults, setAdults] = useState<number>(1);
-  const [children, setChildren] = useState<number>(0);
-  const [bookingDate, setBookingDate] = useState<string>(service.availableDates?.[0] || todayStr);
-  const [endDate, setEndDate] = useState<string>(service.availableDates?.[0] || todayStr);
-  const [preferredTime, setPreferredTime] = useState<string>(service.timeSlots?.[0] || '');
-  const [pickupLocation, setPickupLocation] = useState<string>('');
-  const [scootyModel, setScootyModel] = useState<string>(SCOOTY_MODELS[0]);
-  const [emergencyContact, setEmergencyContact] = useState<string>('');
-  const [travelFrom, setTravelFrom] = useState<string>('');
-  const [travelTo, setTravelTo] = useState<string>('');
-  const [travelClass, setTravelClass] = useState<string>('');
-  const [specialRequirements, setSpecialRequirements] = useState<string>('');
-  const [additionalNotes, setAdditionalNotes] = useState<string>('');
+  // Detect exact service conditional requirements
+  const slugLower = (service?.slug || service?.id || '').toLowerCase();
+  const isBungee = slugLower.includes('bungee');
+  const isCamping = slugLower.includes('camp');
+  const isScooty = service?.formType === 'scooty' || slugLower.includes('scooty') || slugLower.includes('bike');
+  const isChardham = service?.formType === 'chardham' || slugLower.includes('chardham');
+  const isTicket = service?.formType === 'ticket' || slugLower.includes('ticket');
+  const needsCheckoutDate = isCamping || isScooty;
 
-  // Promo & Payment options
-  const [offerInput, setOfferInput] = useState('');
-  const [appliedOffer, setAppliedOffer] = useState<Offer | null>(null);
-  const [paymentOption, setPaymentOption] = useState<PaymentOption>('full');
-  const [privacyConsent, setPrivacyConsent] = useState(false);
-
-  // Participants
-  const totalTravellers = Math.max(1, adults + children);
-  const [participants, setParticipants] = useState<ParticipantDraft[]>([
-    {
-      ...createEmptyParticipant(1),
-      idType: service.requiresDrivingLicence ? 'Driving Licence' : 'Aadhaar Card',
-    },
-  ]);
-
+  // Ensure endDate stays after bookingDate when needed
   useEffect(() => {
-    setParticipants((prev) => {
-      if (prev.length === totalTravellers) return prev;
-      if (prev.length < totalTravellers) {
-        const next = [...prev];
-        for (let i = prev.length; i < totalTravellers; i++) {
-          next.push(createEmptyParticipant(i + 1));
-        }
-        return next;
-      }
-      return prev.slice(0, totalTravellers);
-    });
-  }, [totalTravellers]);
-
-  // Save safe non-sensitive contact draft only (NEVER saves documents/ID numbers)
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        DRAFT_STORAGE_KEY,
-        JSON.stringify({
-          customerName,
-          mobile,
-          whatsapp,
-          email,
-        })
-      );
-    } catch {
-      // ignore quota errors
+    if (needsCheckoutDate && bookingDate && (!endDate || endDate <= bookingDate)) {
+      setEndDate(addDaysIso(bookingDate, 1));
     }
-  }, [customerName, mobile, whatsapp, email]);
+  }, [needsCheckoutDate, bookingDate, endDate]);
 
-  // Step 4 & 5 state
-  const [preparing, setPreparing] = useState(false);
-  const [prepared, setPrepared] = useState<PreparedPaymentState | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [alreadySubmitted, setAlreadySubmitted] = useState(false);
-  const [uploadingKey, setUploadingKey] = useState<string | null>(null);
-  const [createdBooking, setCreatedBooking] = useState<BookingRecord | null>(null);
-  const [selectedPdfTemplate, setSelectedPdfTemplate] = useState<PdfTemplateType>('booking_request');
+  const durationDays = needsCheckoutDate ? countDaysInclusive(bookingDate, endDate) : 1;
 
-  const rentalDays =
-    service.formType === 'scooty' || service.formType === 'guide'
-      ? calculateRentalDays(bookingDate, endDate)
-      : 1;
+  // Live price preview
+  const unitPrice = selectedPackage ? selectedPackage.price : service?.basePrice || 0;
+  const pricingUnit = selectedPackage ? selectedPackage.pricingUnit : service?.pricingUnit || 'per_person';
+  const extraCharges = selectedPackage ? selectedPackage.additionalCharges || 0 : 0;
+  const hasConfiguredPrice = unitPrice > 0;
 
-  const activeUnitPrice = selectedPackage ? selectedPackage.price : service.basePrice;
-  const activeAdditionalCharges = selectedPackage ? selectedPackage.additionalCharges : 0;
-  const activePricingUnit = selectedPackage ? selectedPackage.pricingUnit : service.pricingUnit;
+  useEffect(() => {
+    if (!hasConfiguredPrice) {
+      setPaymentOption('inquiry');
+    } else if (
+      settings.allowPartialPayment &&
+      settings.advancePaymentPercent > 0 &&
+      settings.advancePaymentPercent < 100
+    ) {
+      setPaymentOption('advance');
+    } else {
+      setPaymentOption('full');
+    }
+  }, [hasConfiguredPrice, settings.allowPartialPayment, settings.advancePaymentPercent, selectedServiceId, selectedPackageId]);
 
-  const priceBreakdown = useMemo(
-    () =>
-      calculateBookingPrice({
-        unitPrice: activeUnitPrice,
-        additionalCharges: activeAdditionalCharges,
-        pricingUnit: activePricingUnit,
-        adults,
-        children,
-        rentalDays,
-        offer: appliedOffer,
-        advancePercent: settings.advancePaymentPercent,
-        allowPartialPayment: settings.allowPartialPayment,
-        paymentOption: activeUnitPrice === 0 ? 'inquiry' : paymentOption,
-      }),
-    [
-      activeUnitPrice,
-      activeAdditionalCharges,
-      activePricingUnit,
-      adults,
-      children,
-      rentalDays,
-      appliedOffer,
-      settings.advancePaymentPercent,
-      settings.allowPartialPayment,
-      paymentOption,
-    ]
-  );
+  const liveSummary = useMemo(() => {
+    let subtotal = 0;
+    if (unitPrice > 0) {
+      if (pricingUnit === 'per_person') {
+        subtotal = Math.round(unitPrice * persons * (isCamping ? durationDays : 1));
+      } else if (pricingUnit === 'per_day' || pricingUnit === 'per_hour') {
+        subtotal = Math.round(unitPrice * durationDays * (isScooty ? 1 : persons));
+      } else {
+        subtotal = Math.round(unitPrice);
+      }
+    }
+    const additionalCharges = Math.round(extraCharges);
+    let discountAmount = 0;
+    if (appliedOffer && subtotal + additionalCharges >= appliedOffer.minBookingAmount) {
+      discountAmount =
+        appliedOffer.discountType === 'percentage'
+          ? Math.round(((subtotal + additionalCharges) * Math.min(appliedOffer.discountValue, 90)) / 100)
+          : Math.round(Math.min(appliedOffer.discountValue, subtotal + additionalCharges));
+    }
+    const totalAmount = Math.max(0, subtotal + additionalCharges - discountAmount);
+    const payableNowAmount =
+      paymentOption === 'inquiry' || totalAmount === 0
+        ? 0
+        : paymentOption === 'advance' &&
+            settings.allowPartialPayment &&
+            settings.advancePaymentPercent > 0 &&
+            settings.advancePaymentPercent < 100
+          ? Math.max(1, Math.round((totalAmount * settings.advancePaymentPercent) / 100))
+          : totalAmount;
 
-  const showParticipantsCard =
-    totalTravellers > 1 ||
-    service.requiresIdProof ||
-    service.requiresDrivingLicence ||
-    service.requiresParticipantPhoto ||
-    service.formType === 'chardham' ||
-    service.formType === 'ticket';
+    return {
+      subtotal,
+      additionalCharges,
+      discountAmount,
+      totalAmount,
+      payableNowAmount,
+    };
+  }, [unitPrice, pricingUnit, persons, durationDays, isCamping, isScooty, extraCharges, appliedOffer, paymentOption, settings]);
 
-  const handleApplyOffer = () => {
-    const code = offerInput.trim().toUpperCase();
+  if (!isOpen || !service) return null;
+
+  const handleUploadDrivingLicence = async (file: File | undefined) => {
+    if (!file) return;
+    setError('');
+    setUploadingDl(true);
+    try {
+      const compressed = await compressPrivateDocument(file);
+      setDrivingLicenceDoc({
+        docId: `doc_dl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        category: 'driving_licence',
+        fileName: compressed.fileName,
+        mimeType: compressed.mimeType,
+        sizeBytes: compressed.sizeBytes,
+        dataUrl: compressed.dataUrl,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to upload Driving Licence image.');
+    } finally {
+      setUploadingDl(false);
+    }
+  };
+
+  const handleApplyPromo = () => {
+    const code = promoInput.trim().toUpperCase();
     if (!code) {
       setAppliedOffer(null);
+      setPromoMsg('');
       return;
     }
-    const found = offers.find(
+    const match = offers.find(
       (o) =>
         o.active &&
         o.code.toUpperCase() === code &&
-        (o.applicableCategory === 'all' || o.applicableCategory === service.category)
+        (o.applicableCategory === 'all' || o.applicableCategory === service.category) &&
+        (!o.validUntil || o.validUntil >= minDate),
     );
-    if (!found) {
-      notify('Promo code is invalid or not applicable to this service.', 'error');
+    if (!match) {
+      setAppliedOffer(null);
+      setPromoMsg('Promo code is invalid or not applicable.');
       return;
     }
-    if (found.validUntil && found.validUntil < todayStr) {
-      notify('This promotional offer has expired.', 'error');
+    if (liveSummary.subtotal + liveSummary.additionalCharges < match.minBookingAmount) {
+      setAppliedOffer(null);
+      setPromoMsg(`Minimum amount ${formatINR(match.minBookingAmount)} required.`);
       return;
     }
-    if (priceBreakdown.subtotal + priceBreakdown.additionalCharges < found.minBookingAmount) {
-      notify(
-        `Minimum booking amount of ${formatINR(found.minBookingAmount)} required for ${found.code}.`,
-        'error'
-      );
-      return;
-    }
-    setAppliedOffer(found);
-    notify(`Offer ${found.code} applied!`, 'success');
+    setAppliedOffer(match);
+    setPromoMsg(`Applied ${match.code}: ${match.title}`);
   };
 
-  const updateParticipant = (index: number, patch: Partial<ParticipantDraft>) => {
-    setParticipants((prev) => prev.map((p, i) => (i === index ? { ...p, ...patch } : p)));
+  const handleGoToSummary = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    const cleanMobile = normalizeDigits(mobile);
+    if (customerName.trim().length < 2) {
+      setError('Please enter your full name.');
+      return;
+    }
+    if (!/^[0-9]{10,15}$/.test(cleanMobile)) {
+      setError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (!bookingDate) {
+      setError('Please select your preferred booking date.');
+      return;
+    }
+    if (needsCheckoutDate && (!endDate || endDate <= bookingDate)) {
+      setError('Check-out / return date must be after check-in / start date.');
+      return;
+    }
+    if (isBungee && !bungeeSafetyConfirmed) {
+      setError('Please confirm Bungee Jumping age, weight & medical safety eligibility.');
+      return;
+    }
+    if (isTicket && (travelFrom.trim().length < 2 || travelTo.trim().length < 2)) {
+      setError('Please enter both From and To city/station for ticket booking.');
+      return;
+    }
+    if (isChardham && normalizeDigits(emergencyContact).length < 10) {
+      setError('Please enter a valid 10-digit emergency contact number for Chardham Yatra.');
+      return;
+    }
+    if (isScooty && !drivingLicenceDoc) {
+      setError('Please upload a clear photo of your Driving Licence for two-wheeler rental.');
+      return;
+    }
+
+    setStep('summary');
   };
 
-  const handleParticipantFile = async (
-    index: number,
-    field: 'idFront' | 'idBack' | 'photo' | 'drivingLicence',
-    category: DocumentCategory,
-    file?: File
-  ) => {
-    if (!file) return;
-    const key = `${index}_${field}`;
-    setUploadingKey(key);
+  const handleConfirmBookingPrepare = async () => {
+    setError('');
+    setLoading(true);
     try {
-      const preparedDoc = await prepareDocumentUpload(file, category);
-      updateParticipant(index, { [field]: preparedDoc });
-      notify(`Attached ${file.name} securely.`, 'success');
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'File upload failed.', 'error');
-    } finally {
-      setUploadingKey(null);
-    }
-  };
-
-  const validateStage1 = (): string | null => {
-    if (!bookingDate) return 'Please choose a booking date.';
-    if ((service.formType === 'scooty' || service.formType === 'guide') && endDate < bookingDate) {
-      return 'End date cannot be earlier than start date.';
-    }
-    if (adults < 1) return 'Please select at least 1 traveller or scooter.';
-    return null;
-  };
-
-  const validateStage2 = (): string | null => {
-    if (customerName.trim().length < 2) return 'Please enter Customer Full Name.';
-    const cleanMobile = mobile.replace(/\D/g, '');
-    if (!/^[0-9]{10,15}$/.test(cleanMobile)) return 'Please enter a valid 10-digit Mobile Number.';
-    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      return 'Please enter a valid email address or leave it blank.';
-    }
-    if (service.formType === 'chardham' && emergencyContact.trim().length < 6) {
-      return 'Please provide an emergency contact name and phone number for Chardham Yatra.';
-    }
-    if (service.formType === 'ticket') {
-      if (travelFrom.trim().length < 2 || travelTo.trim().length < 2) {
-        return 'Please enter both origin (From) and destination (To) locations.';
-      }
-    }
-
-    if (showParticipantsCard) {
-      for (let i = 0; i < participants.length; i++) {
-        const p = participants[i];
-        const nameToCheck = i === 0 ? p.fullName.trim() || customerName.trim() : p.fullName.trim();
-        if (nameToCheck.length < 2) {
-          return `Please enter full name for Participant ${i + 1}.`;
-        }
-        const ageNum = Number(p.age);
-        if (!ageNum || ageNum < 1 || ageNum > 120) {
-          return `Please enter a valid age for Participant ${i + 1}.`;
-        }
-        if (service.minAge > 1 && ageNum < service.minAge) {
-          return `Participant ${i + 1} must be at least ${service.minAge} years old for ${service.name}.`;
-        }
-        if (service.requiresDrivingLicence && i === 0 && !p.drivingLicence) {
-          return 'Please upload a valid Driving Licence for the primary rider.';
-        }
-        if (service.requiresIdProof && !p.idFront) {
-          return `Please upload a valid ID Proof (front) for Participant ${i + 1}.`;
-        }
-        if (service.requiresParticipantPhoto && !p.photo) {
-          return `Please upload a clear photo for Participant ${i + 1}.`;
-        }
-      }
-    }
-
-    if (!privacyConsent) {
-      return 'Please accept the booking terms and secure document privacy consent to continue.';
-    }
-    return null;
-  };
-
-  const goFromStage1To2 = () => {
-    const err = validateStage1();
-    if (err) {
-      notify(err, 'error');
-      return;
-    }
-    setStep(2);
-  };
-
-  const goFromStage2To3 = () => {
-    const err = validateStage2();
-    if (err) {
-      notify(err, 'error');
-      return;
-    }
-    setStep(3);
-  };
-
-  const handleProceedToPayment = async () => {
-    const err = validateStage2();
-    if (err) {
-      notify(err, 'error');
-      setStep(2);
-      return;
-    }
-
-    setPreparing(true);
-    try {
+      const cleanMobile = normalizeDigits(mobile);
       const res = await fetch('/api/bookings/prepare', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          serviceId: service.id,
+          packageId: selectedPackage?.id || '',
           customerName: customerName.trim(),
-          mobile: mobile.replace(/\D/g, ''),
+          mobile: cleanMobile,
           bookingDate,
-          pricingUnit: activePricingUnit,
-          unitPrice: activeUnitPrice,
-          additionalCharges: activeAdditionalCharges,
-          adults,
-          children,
-          rentalDays,
-          offer: appliedOffer
-            ? {
-                discountType: appliedOffer.discountType,
-                discountValue: appliedOffer.discountValue,
-                minBookingAmount: appliedOffer.minBookingAmount,
-              }
-            : null,
-          paymentOption: activeUnitPrice === 0 ? 'inquiry' : paymentOption,
-          advancePaymentPercent: settings.advancePaymentPercent,
+          adults: persons,
+          children: 0,
+          rentalDays: durationDays,
+          unitPrice,
+          pricingUnit,
+          additionalCharges: extraCharges,
+          paymentOption,
           allowPartialPayment: settings.allowPartialPayment,
-          upiId: settings.upiId || '',
-          upiDisplayName: settings.upiDisplayName || settings.businessName,
-          existingBookingId: prepared?.bookingId || undefined,
-          idempotencyKey: idempotencyKeyRef.current,
+          advancePaymentPercent: settings.advancePaymentPercent,
+          upiId: settings.upiId,
+          upiDisplayName: settings.upiDisplayName,
+          idempotencyKey,
+          offer: appliedOffer,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Could not calculate booking quote.');
+        throw new Error(data.error || 'Unable to prepare booking.');
       }
-      setPrepared(data);
-      setStep(4);
-    } catch (e) {
-      notify(e instanceof Error ? e.message : 'Unable to prepare payment summary.', 'error');
+      setPrepared(data as PreparedBooking);
+      setStep('payment');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to prepare booking right now.');
     } finally {
-      setPreparing(false);
+      setLoading(false);
     }
   };
 
-  const handleIHavePaidClick = async () => {
-    if (!prepared) return;
-    if (submissionInFlightRef.current || alreadySubmitted) {
-      notify('Your payment confirmation request has already been submitted.', 'info');
-      return;
-    }
-
-    // Check sessionStorage duplicate guard for this Booking ID
-    try {
-      const submittedRaw = sessionStorage.getItem(SUBMITTED_TOKENS_KEY);
-      const submittedList: string[] = submittedRaw ? JSON.parse(submittedRaw) : [];
-      if (submittedList.includes(prepared.bookingId)) {
-        notify('This booking has already been submitted. Please track its status below.', 'info');
-        setAlreadySubmitted(true);
-        return;
-      }
-    } catch {
-      // ignore storage access issues
-    }
-
-    submissionInFlightRef.current = true;
+  const handleSubmitFinal = async () => {
+    if (!prepared || submitting || savedBooking) return;
+    setError('');
     setSubmitting(true);
-
     try {
-      const syncedParticipants = participants.map((p, i) => ({
-        ...p,
-        fullName: i === 0 && !p.fullName.trim() ? customerName.trim() : p.fullName.trim(),
-        mobile:
-          i === 0 && !p.mobile.trim()
-            ? mobile.replace(/\D/g, '')
-            : p.mobile.replace(/\D/g, ''),
-      }));
+      const cleanMobile = normalizeDigits(mobile);
+      const primaryParticipant: ParticipantDraft = {
+        id: 'p_1',
+        fullName: customerName.trim(),
+        age: '25',
+        gender: '',
+        mobile: cleanMobile,
+        idType: '',
+        idNumber: '',
+        drivingLicence: isScooty ? drivingLicenceDoc : null,
+      };
 
-      const hasPayableUpi =
-        prepared.payableNowAmount > 0 && Boolean(settings.upiId || settings.customQrImageUrl);
+      const combinedNotes = [
+        optionalMessage.trim(),
+        passengerDetailsNote.trim() ? `Passengers: ${passengerDetailsNote.trim()}` : '',
+        isBungee ? 'Bungee safety & medical eligibility confirmed by participant.' : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
 
-      const saved = await submitCustomerBooking({
+      const record = await submitCustomerBooking({
         bookingId: prepared.bookingId,
         lookupKey: prepared.lookupKey,
         service,
         selectedPackage,
         customerName: customerName.trim(),
-        mobile: mobile.replace(/\D/g, ''),
-        whatsapp: whatsapp.replace(/\D/g, '') || mobile.replace(/\D/g, ''),
-        email: email.trim(),
-        adults,
-        children,
+        mobile: cleanMobile,
+        whatsapp: cleanMobile,
+        email: '',
+        adults: persons,
+        children: 0,
         bookingDate,
-        endDate: service.formType === 'scooty' || service.formType === 'guide' ? endDate : '',
-        rentalDays,
-        preferredTime,
-        pickupLocation,
-        scootyModel: service.formType === 'scooty' ? scootyModel : '',
-        emergencyContact: service.formType === 'chardham' ? emergencyContact : '',
-        travelFrom: service.formType === 'ticket' ? travelFrom : '',
-        travelTo: service.formType === 'ticket' ? travelTo : '',
-        travelClass: service.formType === 'ticket' ? travelClass : '',
-        specialRequirements,
-        additionalNotes,
+        endDate: needsCheckoutDate ? endDate : '',
+        rentalDays: durationDays,
+        preferredTime: '',
+        pickupLocation: '',
+        scootyModel: '',
+        emergencyContact: isChardham ? normalizeDigits(emergencyContact) : '',
+        travelFrom: isTicket ? travelFrom.trim() : '',
+        travelTo: isTicket ? travelTo.trim() : '',
+        travelClass: isTicket ? travelClass.trim() : '',
+        specialRequirements: combinedNotes,
+        additionalNotes: optionalMessage.trim(),
         offerCode: appliedOffer?.code || '',
         subtotal: prepared.subtotal,
         additionalCharges: prepared.additionalCharges,
         discountAmount: prepared.discountAmount,
         totalAmount: prepared.totalAmount,
         payableNowAmount: prepared.payableNowAmount,
-        paymentOption: activeUnitPrice === 0 ? 'inquiry' : paymentOption,
+        paymentOption: prepared.payableNowAmount > 0 ? paymentOption : 'inquiry',
         upiIdUsed: settings.upiId || '',
-        confirmationMethod: hasPayableUpi ? 'i_have_paid_button' : 'inquiry_request',
-        participants: syncedParticipants,
+        confirmationMethod: prepared.payableNowAmount > 0 ? 'i_have_paid_button' : 'inquiry_request',
+        participants: [primaryParticipant],
         privacyConsent: true,
       });
 
-      // Record Booking ID in sessionStorage to strictly block duplicate requests
-      try {
-        const submittedRaw = sessionStorage.getItem(SUBMITTED_TOKENS_KEY);
-        const submittedList: string[] = submittedRaw ? JSON.parse(submittedRaw) : [];
-        if (!submittedList.includes(saved.bookingId)) {
-          sessionStorage.setItem(
-            SUBMITTED_TOKENS_KEY,
-            JSON.stringify([...submittedList.slice(-20), saved.bookingId])
-          );
-        }
-      } catch {
-        // ignore
-      }
-
-      setAlreadySubmitted(true);
-      setCreatedBooking(saved);
-      setStep(5);
-      notify('Thank you! Your payment confirmation request has been submitted.', 'success');
+      setSavedBooking(record);
+      setStep('success');
     } catch (err) {
-      notify(
-        err instanceof Error
-          ? err.message
-          : 'Could not submit payment confirmation. Please try again.',
-        'error'
-      );
+      setError(err instanceof Error ? err.message : 'Unable to save booking. Please try again.');
     } finally {
-      submissionInFlightRef.current = false;
       setSubmitting(false);
     }
   };
 
-  const handleCopyBookingId = (id: string) => {
-    void navigator.clipboard?.writeText(id);
-    notify(`Booking ID ${id} copied!`, 'success');
-  };
+  const hindiWhatsAppMessage = savedBooking
+    ? [
+        'नमस्ते Riddhi Siddhi Yatra Club,',
+        'मैंने आपकी वेबसाइट से Booking की है।',
+        '',
+        `Booking ID: ${savedBooking.bookingId}`,
+        `नाम: ${savedBooking.customerName}`,
+        `मोबाइल नंबर: ${savedBooking.mobile}`,
+        `सेवा: ${savedBooking.serviceName}${savedBooking.packageName ? ` (${savedBooking.packageName})` : ''}`,
+        `तारीख: ${savedBooking.bookingDate}${savedBooking.endDate ? ` से ${savedBooking.endDate}` : ''}`,
+        `व्यक्ति: ${savedBooking.adults}`,
+        savedBooking.totalAmount > 0 ? `कुल राशि: ${formatINR(savedBooking.totalAmount)}` : 'राशि: Quote / Ticket Confirmation Pending',
+        `भुगतान स्थिति: ${savedBooking.paymentStatus}`,
+        '',
+        'कृपया मेरी booking verify करके confirm करें।',
+        'धन्यवाद।',
+      ].join('\n')
+    : '';
 
-  const handleDownloadPdf = (template: PdfTemplateType, mode: 'download' | 'print' = 'download') => {
-    if (!createdBooking) return;
-    generateBrandPdf({
-      template,
-      booking: createdBooking,
-      settings,
-      service,
-      mode,
-    });
+  const handleCopyBookingId = async () => {
+    const id = savedBooking?.bookingId || prepared?.bookingId || '';
+    if (!id) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      setCopiedId(false);
+    }
   };
-
-  const ownerName = settings.ownerName?.trim() || 'PREM SAGAR KUSHWAHA';
-  const hasPayableAmount = (prepared?.payableNowAmount ?? priceBreakdown.payableNowAmount) > 0;
-  const hasQrAvailable = Boolean(prepared?.qrDataUrl || settings.customQrImageUrl);
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#071B33]/75 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#071B33]/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="booking-modal-title"
+      aria-labelledby="simple-booking-title"
     >
-      <motion.div
-        initial={{ opacity: 0, y: 24, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 24, scale: 0.98 }}
-        transition={{ duration: 0.22 }}
-        className="bg-white rounded-t-3xl sm:rounded-3xl max-w-4xl w-full max-h-[94vh] overflow-hidden border border-slate-200 shadow-2xl flex flex-col"
-      >
-        {/* Royal Navy App Header + 5-Stage Progress Indicator */}
-        <div className="bg-gradient-to-r from-[#0B2545] to-[#134074] text-white px-5 sm:px-7 py-4 shrink-0">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#F5B700]">
-                {settings.businessName}
-              </p>
-              <h2
-                id="booking-modal-title"
-                className="font-display text-lg sm:text-xl font-bold text-white truncate"
-              >
-                {step === 5 ? 'Payment Confirmation Submitted' : `Book ${service.name}`}
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close booking dialog"
-              className="w-10 h-10 inline-flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer shrink-0 transition"
+      <div className="w-full sm:max-w-xl bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl overflow-hidden max-h-[94vh] flex flex-col">
+        {/* Compact Navy Header */}
+        <div className="bg-[#0B2545] text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#F5B700]">
+              Fast Booking • No Login Required
+            </p>
+            <h2
+              id="simple-booking-title"
+              className="font-display text-lg font-extrabold truncate mt-0.5"
             >
-              <X className="w-5 h-5" />
-            </button>
+              {step === 'success' ? 'Booking Submitted!' : service.name}
+            </h2>
           </div>
-
-          {/* 5-Stage Visual Progress Bar */}
-          <div className="mt-4">
-            <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
-              {STAGES.map((st) => {
-                const isDone = step > st.id;
-                const isActive = step === st.id;
-                return (
-                  <div key={st.id} className="flex flex-col gap-1">
-                    <div
-                      className={`h-1.5 rounded-full transition-all duration-300 ${
-                        isDone
-                          ? 'bg-emerald-400'
-                          : isActive
-                          ? 'bg-[#F5B700]'
-                          : 'bg-white/20'
-                      }`}
-                    />
-                    <span
-                      className={`text-[10px] sm:text-xs font-semibold truncate ${
-                        isActive
-                          ? 'text-[#F5B700]'
-                          : isDone
-                          ? 'text-emerald-300'
-                          : 'text-slate-300/75'
-                      }`}
-                    >
-                      {st.id}. {st.label}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close booking modal"
+            className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-7 bg-[#F8FAFD]">
-          <AnimatePresence mode="wait">
-            {/* ==============================================================
-                STAGE 1: SERVICE, PACKAGE, DATE & TRAVELLERS
-               ============================================================== */}
-            {step === 1 && (
-              <motion.div
-                key="stage-1"
-                initial={{ opacity: 0, x: 12 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -12 }}
-                transition={{ duration: 0.18 }}
-                className="space-y-6"
+        {/* Clean 4-Step Progress Strip */}
+        <div className="px-5 py-2.5 bg-[#F4F8FC] border-b border-blue-100 flex items-center justify-between text-[11px] font-bold shrink-0">
+          {(['details', 'summary', 'payment', 'success'] as SimpleStep[]).map((s, idx) => {
+            const labels = ['1. Details', '2. Summary', '3. Pay QR', '4. Done'];
+            const order = ['details', 'summary', 'payment', 'success'];
+            const currentIdx = order.indexOf(step);
+            const active = idx === currentIdx;
+            const done = idx < currentIdx;
+            return (
+              <span
+                key={s}
+                className={`px-2.5 py-1 rounded-lg ${
+                  active
+                    ? 'bg-[#0B2545] text-white'
+                    : done
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'text-slate-400'
+                }`}
               >
-                {service.formType === 'ticket' && (
-                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-sm text-amber-950">
-                    <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-bold">Ticket Booking Request Notice</p>
-                      <p className="text-xs text-amber-900/90 mt-0.5 leading-relaxed">
-                        Final ticket confirmation, PNR/e-ticket issuance, and carrier fare are subject to actual seat availability and official booking confirmation from our Rishikesh desk.
-                      </p>
-                    </div>
-                  </div>
-                )}
+                {labels[idx]}
+              </span>
+            );
+          })}
+        </div>
 
-                {/* Service selector */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4 shadow-xs">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold uppercase tracking-wider text-[#0B2545] mb-1.5">
-                        1. Select Service *
-                      </label>
-                      <select
-                        value={selectedServiceId}
-                        onChange={(e) => setSelectedServiceId(e.target.value)}
-                        className="w-full min-h-[46px] px-3.5 py-2.5 text-sm font-medium border border-slate-300 rounded-xl bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0B2545]/20 focus:border-[#0B2545]"
-                      >
-                        {services
-                          .filter((s) => s.active)
-                          .map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
+        {/* Scrollable Content Body */}
+        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
+          {error && (
+            <div className="rounded-2xl bg-rose-50 border border-rose-200 p-3.5 text-xs font-semibold text-rose-800 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
 
-                    <div>
-                      <label className="block text-xs font-bold uppercase tracking-wider text-[#0B2545] mb-1.5">
-                        2. Select Date *
-                      </label>
-                      {service.availableDates?.length > 0 ? (
-                        <select
-                          value={bookingDate}
-                          onChange={(e) => setBookingDate(e.target.value)}
-                          className="w-full min-h-[46px] px-3.5 py-2.5 text-sm font-medium border border-slate-300 rounded-xl bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0B2545]/20"
-                        >
-                          {service.availableDates.map((d) => (
-                            <option key={d} value={d}>
-                              {d}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          type="date"
-                          min={todayStr}
-                          value={bookingDate}
-                          onChange={(e) => {
-                            setBookingDate(e.target.value);
-                            if (endDate < e.target.value) setEndDate(e.target.value);
-                          }}
-                          className="w-full min-h-[46px] px-3.5 py-2.5 text-sm font-medium border border-slate-300 rounded-xl bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0B2545]/20"
-                        />
-                      )}
-                    </div>
-                  </div>
+          {/* =============================================================== */}
+          {/* STEP 1: SIMPLE DETAILS                                          */}
+          {/* =============================================================== */}
+          {step === 'details' && (
+            <form onSubmit={handleGoToSummary} className="space-y-4">
+              {/* Auto-selected Service (changeable) */}
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                  Selected Service
+                </label>
+                <select
+                  value={service.id}
+                  onChange={(e) => setSelectedServiceId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-bold text-[#0B2545] outline-none focus:border-[#0B2545]"
+                >
+                  {activeServices.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-                  {/* End Date & Time Slot */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {(service.formType === 'scooty' || service.formType === 'guide') && (
-                      <div>
-                        <label className="block text-xs font-bold uppercase tracking-wider text-[#0B2545] mb-1.5">
-                          {service.formType === 'scooty' ? 'Rental End Date *' : 'Tour End Date'}
-                        </label>
-                        <input
-                          type="date"
-                          min={bookingDate || todayStr}
-                          value={endDate}
-                          onChange={(e) => setEndDate(e.target.value)}
-                          className="w-full min-h-[46px] px-3.5 py-2.5 text-sm font-medium border border-slate-300 rounded-xl bg-white text-slate-900"
-                        />
-                        <p className="text-xs font-semibold text-[#0B2545] mt-1">
-                          Duration: {rentalDays} {rentalDays === 1 ? 'day' : 'days'}
-                        </p>
-                      </div>
-                    )}
-
-                    {service.formType !== 'ticket' && (
-                      <div>
-                        <label className="block text-xs font-bold uppercase tracking-wider text-[#0B2545] mb-1.5">
-                          Preferred Time Slot
-                        </label>
-                        {service.timeSlots?.length > 0 ? (
-                          <select
-                            value={preferredTime}
-                            onChange={(e) => setPreferredTime(e.target.value)}
-                            className="w-full min-h-[46px] px-3.5 py-2.5 text-sm font-medium border border-slate-300 rounded-xl bg-white text-slate-900"
-                          >
-                            {service.timeSlots.map((slot) => (
-                              <option key={slot} value={slot}>
-                                {slot}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <input
-                            type="text"
-                            value={preferredTime}
-                            onChange={(e) => setPreferredTime(e.target.value)}
-                            placeholder="e.g. 09:00 AM Morning Batch"
-                            className="w-full min-h-[46px] px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white text-slate-900"
-                          />
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Package Cards */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-xs">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B2545]">
-                    3. Choose Package
-                  </label>
-                  {servicePackages.length > 0 ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {servicePackages.map((pkg) => {
-                        const active = selectedPackageId === pkg.id;
-                        return (
-                          <button
-                            key={pkg.id}
-                            type="button"
-                            onClick={() => setSelectedPackageId(pkg.id)}
-                            className={`text-left p-4 rounded-2xl border-2 transition-all cursor-pointer ${
-                              active
-                                ? 'border-[#0B2545] bg-[#EFF6FF] shadow-xs'
-                                : 'border-slate-200 bg-white hover:border-slate-300'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <span className="font-display font-bold text-sm text-[#0B2545]">
-                                {pkg.name}
-                              </span>
-                              <span className="text-sm font-extrabold text-[#0B2545] tabular-nums shrink-0">
-                                {pkg.price > 0 ? formatINR(pkg.price) : 'On Request'}
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-600 mt-1 line-clamp-2">
-                              {pkg.description}
-                            </p>
-                            <p className="text-[11px] font-semibold text-[#D99B16] mt-2">
-                              {pkg.price > 0
-                                ? `${pricingUnitLabel(pkg.pricingUnit)}${pkg.duration ? ` • ${pkg.duration}` : ''}`
-                                : 'Rate confirmed by Rishikesh desk'}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="p-4 rounded-xl bg-[#EFF6FF] border border-blue-100 flex items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-bold text-[#0B2545]">Standard {service.name}</p>
-                        <p className="text-xs text-slate-600 mt-0.5">
-                          {service.basePrice > 0
-                            ? `${formatINR(service.basePrice)} ${pricingUnitLabel(service.pricingUnit)}`
-                            : 'Pricing will be shared & confirmed by our Rishikesh travel desk.'}
-                        </p>
-                      </div>
-                      <CheckCircle2 className="w-5 h-5 text-[#0B2545] shrink-0" />
-                    </div>
-                  )}
-                </div>
-
-                {/* Guest / Quantity Stepper */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B2545] mb-3">
-                    4. Number of {service.formType === 'scooty' ? 'Scooters' : 'People'}
-                  </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200 bg-slate-50">
-                      <div>
-                        <p className="text-sm font-bold text-[#0B2545]">
-                          {service.formType === 'scooty' ? 'Scooters' : 'Adults'}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {service.formType === 'scooty' ? '125cc / Activa fleet' : 'Age 12+ years'}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setAdults((a) => Math.max(1, a - 1))}
-                          className="w-10 h-10 rounded-xl bg-white border border-slate-300 text-[#0B2545] font-bold text-lg hover:bg-slate-100 cursor-pointer"
-                        >
-                          −
-                        </button>
-                        <span className="w-8 text-center font-bold text-base text-[#0B2545] tabular-nums">
-                          {adults}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setAdults((a) => Math.min(50, a + 1))}
-                          className="w-10 h-10 rounded-xl bg-[#0B2545] text-white font-bold text-lg hover:bg-[#134074] cursor-pointer"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-
-                    {service.formType !== 'scooty' && (
-                      <div className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200 bg-slate-50">
-                        <div>
-                          <p className="text-sm font-bold text-[#0B2545]">Children</p>
-                          <p className="text-xs text-slate-500">
-                            {service.minAge > 0 ? `Min age ${service.minAge} yrs` : 'Accompanied minors'}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => setChildren((c) => Math.max(0, c - 1))}
-                            className="w-10 h-10 rounded-xl bg-white border border-slate-300 text-[#0B2545] font-bold text-lg hover:bg-slate-100 cursor-pointer"
-                          >
-                            −
-                          </button>
-                          <span className="w-8 text-center font-bold text-base text-[#0B2545] tabular-nums">
-                            {children}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setChildren((c) => Math.min(50, c + 1))}
-                            className="w-10 h-10 rounded-xl bg-[#0B2545] text-white font-bold text-lg hover:bg-[#134074] cursor-pointer"
-                          >
-                            +
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </motion.div>
-            )}
-
-            {/* ==============================================================
-                STAGE 2: CUSTOMER & SERVICE-SPECIFIC DETAILS + REQUIRED DOCS
-               ============================================================== */}
-            {step === 2 && (
-              <motion.div
-                key="stage-2"
-                initial={{ opacity: 0, x: 12 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -12 }}
-                transition={{ duration: 0.18 }}
-                className="space-y-5"
-              >
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4 shadow-xs">
-                  <h3 className="font-display text-sm sm:text-base font-bold text-[#0B2545]">
-                    Primary Contact Details (No Account Required)
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Full Name *
-                      </label>
-                      <input
-                        type="text"
-                        value={customerName}
-                        onChange={(e) => setCustomerName(e.target.value)}
-                        placeholder="e.g. Aarav Sharma"
-                        maxLength={120}
-                        className="w-full min-h-[44px] px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#0B2545]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Mobile Number *
-                      </label>
-                      <input
-                        type="tel"
-                        value={mobile}
-                        onChange={(e) => setMobile(e.target.value.replace(/[^0-9+\s-]/g, ''))}
-                        placeholder="10-digit mobile number"
-                        maxLength={15}
-                        className="w-full min-h-[44px] px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl tabular-nums focus:outline-none focus:border-[#0B2545]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        WhatsApp Number (optional)
-                      </label>
-                      <input
-                        type="tel"
-                        value={whatsapp}
-                        onChange={(e) => setWhatsapp(e.target.value.replace(/[^0-9+\s-]/g, ''))}
-                        placeholder="Same as mobile if empty"
-                        maxLength={15}
-                        className="w-full min-h-[44px] px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl tabular-nums focus:outline-none focus:border-[#0B2545]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Email Address (optional)
-                      </label>
-                      <input
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="you@example.com"
-                        maxLength={160}
-                        className="w-full min-h-[44px] px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#0B2545]"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Service-Specific Fields Only */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4 shadow-xs">
-                  <h3 className="font-display text-sm sm:text-base font-bold text-[#0B2545]">
-                    {service.name} Details
-                  </h3>
-
-                  {service.formType === 'ticket' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          From City / Station *
-                        </label>
-                        <input
-                          type="text"
-                          value={travelFrom}
-                          onChange={(e) => setTravelFrom(e.target.value)}
-                          placeholder="e.g. Rishikesh / Dehradun"
-                          className="w-full min-h-[44px] px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          To Destination *
-                        </label>
-                        <input
-                          type="text"
-                          value={travelTo}
-                          onChange={(e) => setTravelTo(e.target.value)}
-                          placeholder="e.g. New Delhi"
-                          className="w-full min-h-[44px] px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Class / Seat Preference
-                        </label>
-                        <input
-                          type="text"
-                          value={travelClass}
-                          onChange={(e) => setTravelClass(e.target.value)}
-                          placeholder="e.g. 3AC / Economy / Sleeper"
-                          className="w-full min-h-[44px] px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {service.formType === 'scooty' && (
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Preferred Scooty Model
-                      </label>
-                      <select
-                        value={scootyModel}
-                        onChange={(e) => setScootyModel(e.target.value)}
-                        className="w-full min-h-[44px] px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"
-                      >
-                        {SCOOTY_MODELS.map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {service.formType === 'chardham' && (
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Emergency Contact Name & Phone *
-                      </label>
-                      <input
-                        type="text"
-                        value={emergencyContact}
-                        onChange={(e) => setEmergencyContact(e.target.value)}
-                        placeholder="e.g. Rajesh Verma — 98XXXXXXXX"
-                        className="w-full min-h-[44px] px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
-                      />
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Pickup / Reporting Location (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={pickupLocation}
-                        onChange={(e) => setPickupLocation(e.target.value)}
-                        placeholder="e.g. Laxman Jhula / Tapovan / Hotel Name"
-                        className="w-full min-h-[44px] px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Special Requirements / Notes (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={specialRequirements}
-                        onChange={(e) => setSpecialRequirements(e.target.value)}
-                        placeholder="Dietary needs, child seat, hotel drop, etc."
-                        className="w-full min-h-[44px] px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Conditional Participant Details & Required Document Uploads */}
-                {showParticipantsCard && (
-                  <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4 shadow-xs">
-                    <div className="flex items-center gap-2">
-                      <UserPlus className="w-4 h-4 text-[#D99B16]" />
-                      <h3 className="font-display text-sm sm:text-base font-bold text-[#0B2545]">
-                        Participant Details ({participants.length})
-                      </h3>
-                    </div>
-
-                    {(service.requiresIdProof ||
-                      service.requiresDrivingLicence ||
-                      service.requiresParticipantPhoto) && (
-                      <div className="p-3.5 rounded-xl bg-[#EFF6FF] border border-blue-200 flex items-start gap-2.5 text-xs text-[#0B2545]">
-                        <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                        <div>
-                          <p className="font-bold">Why documents are required for {service.name}</p>
-                          <p className="mt-0.5 text-slate-700">{service.idRequirementReason}</p>
-                          <p className="mt-1 text-slate-500">
-                            Stored privately & accessible strictly to authorized Riddhi Siddhi Yatra Club admins.
-                          </p>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="space-y-4">
-                      {participants.map((p, idx) => (
-                        <div
-                          key={p.id}
-                          className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3"
-                        >
-                          <p className="text-xs font-bold text-[#0B2545]">
-                            Participant #{idx + 1} {idx === 0 ? '(Primary)' : ''}
-                          </p>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                            <div className="sm:col-span-2">
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Full Name *
-                              </label>
-                              <input
-                                type="text"
-                                value={idx === 0 && !p.fullName ? customerName : p.fullName}
-                                onChange={(e) => updateParticipant(idx, { fullName: e.target.value })}
-                                placeholder="Full name as on ID"
-                                className="w-full min-h-[42px] px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Age *
-                              </label>
-                              <input
-                                type="number"
-                                min={1}
-                                max={120}
-                                value={p.age}
-                                onChange={(e) => updateParticipant(idx, { age: e.target.value })}
-                                placeholder="Age"
-                                className="w-full min-h-[42px] px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white tabular-nums"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Gender
-                              </label>
-                              <select
-                                value={p.gender}
-                                onChange={(e) => updateParticipant(idx, { gender: e.target.value })}
-                                className="w-full min-h-[42px] px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
-                              >
-                                <option value="">Select</option>
-                                <option value="Male">Male</option>
-                                <option value="Female">Female</option>
-                                <option value="Other">Other</option>
-                              </select>
-                            </div>
-                          </div>
-
-                          {(service.requiresIdProof ||
-                            service.requiresDrivingLicence ||
-                            service.requiresParticipantPhoto) && (
-                            <>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                    ID Type
-                                  </label>
-                                  <select
-                                    value={p.idType}
-                                    onChange={(e) => updateParticipant(idx, { idType: e.target.value })}
-                                    className="w-full min-h-[42px] px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
-                                  >
-                                    {ID_OPTIONS.map((opt) => (
-                                      <option key={opt} value={opt}>
-                                        {opt}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                                <div>
-                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                    ID Number (Optional)
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={p.idNumber}
-                                    onChange={(e) => updateParticipant(idx, { idNumber: e.target.value })}
-                                    placeholder="Last 4 digits or full ID number"
-                                    className="w-full min-h-[42px] px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                {service.requiresDrivingLicence && idx === 0 && (
-                                  <label className="flex items-center justify-between gap-2 min-h-[44px] px-3 py-2 rounded-xl border border-dashed border-[#0B2545]/40 bg-white hover:bg-[#EFF6FF] cursor-pointer text-xs font-medium">
-                                    <span className="flex items-center gap-2 truncate text-[#0B2545]">
-                                      {p.drivingLicence ? (
-                                        <FileCheck2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                      ) : (
-                                        <Upload className="w-4 h-4 text-[#D99B16] shrink-0" />
-                                      )}
-                                      <span className="truncate">
-                                        {p.drivingLicence
-                                          ? p.drivingLicence.fileName
-                                          : 'Upload Driving Licence *'}
-                                      </span>
-                                    </span>
-                                    {uploadingKey === `${idx}_drivingLicence` && (
-                                      <Loader2 className="w-4 h-4 animate-spin text-[#0B2545] shrink-0" />
-                                    )}
-                                    <input
-                                      type="file"
-                                      accept="image/jpeg,image/png,image/webp,application/pdf"
-                                      className="hidden"
-                                      onChange={(e) =>
-                                        void handleParticipantFile(
-                                          idx,
-                                          'drivingLicence',
-                                          'driving_licence',
-                                          e.target.files?.[0]
-                                        )
-                                      }
-                                    />
-                                  </label>
-                                )}
-
-                                {service.requiresIdProof && (
-                                  <>
-                                    <label className="flex items-center justify-between gap-2 min-h-[44px] px-3 py-2 rounded-xl border border-dashed border-[#0B2545]/40 bg-white hover:bg-[#EFF6FF] cursor-pointer text-xs font-medium">
-                                      <span className="flex items-center gap-2 truncate text-[#0B2545]">
-                                        {p.idFront ? (
-                                          <FileCheck2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                        ) : (
-                                          <Upload className="w-4 h-4 text-[#D99B16] shrink-0" />
-                                        )}
-                                        <span className="truncate">
-                                          {p.idFront ? p.idFront.fileName : 'Upload ID Front *'}
-                                        </span>
-                                      </span>
-                                      {uploadingKey === `${idx}_idFront` && (
-                                        <Loader2 className="w-4 h-4 animate-spin text-[#0B2545] shrink-0" />
-                                      )}
-                                      <input
-                                        type="file"
-                                        accept="image/jpeg,image/png,image/webp,application/pdf"
-                                        className="hidden"
-                                        onChange={(e) =>
-                                          void handleParticipantFile(
-                                            idx,
-                                            'idFront',
-                                            'id_front',
-                                            e.target.files?.[0]
-                                          )
-                                        }
-                                      />
-                                    </label>
-                                    <label className="flex items-center justify-between gap-2 min-h-[44px] px-3 py-2 rounded-xl border border-dashed border-slate-300 bg-white hover:bg-[#EFF6FF] cursor-pointer text-xs font-medium">
-                                      <span className="flex items-center gap-2 truncate text-slate-700">
-                                        {p.idBack ? (
-                                          <FileCheck2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                        ) : (
-                                          <Upload className="w-4 h-4 text-slate-400 shrink-0" />
-                                        )}
-                                        <span className="truncate">
-                                          {p.idBack ? p.idBack.fileName : 'ID Back (Optional)'}
-                                        </span>
-                                      </span>
-                                      {uploadingKey === `${idx}_idBack` && (
-                                        <Loader2 className="w-4 h-4 animate-spin text-[#0B2545] shrink-0" />
-                                      )}
-                                      <input
-                                        type="file"
-                                        accept="image/jpeg,image/png,image/webp,application/pdf"
-                                        className="hidden"
-                                        onChange={(e) =>
-                                          void handleParticipantFile(
-                                            idx,
-                                            'idBack',
-                                            'id_back',
-                                            e.target.files?.[0]
-                                          )
-                                        }
-                                      />
-                                    </label>
-                                  </>
-                                )}
-
-                                {service.requiresParticipantPhoto && (
-                                  <label className="flex items-center justify-between gap-2 min-h-[44px] px-3 py-2 rounded-xl border border-dashed border-[#0B2545]/40 bg-white hover:bg-[#EFF6FF] cursor-pointer text-xs font-medium">
-                                    <span className="flex items-center gap-2 truncate text-[#0B2545]">
-                                      {p.photo ? (
-                                        <FileCheck2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                      ) : (
-                                        <Upload className="w-4 h-4 text-[#D99B16] shrink-0" />
-                                      )}
-                                      <span className="truncate">
-                                        {p.photo ? p.photo.fileName : 'Participant Photo *'}
-                                      </span>
-                                    </span>
-                                    {uploadingKey === `${idx}_photo` && (
-                                      <Loader2 className="w-4 h-4 animate-spin text-[#0B2545] shrink-0" />
-                                    )}
-                                    <input
-                                      type="file"
-                                      accept="image/jpeg,image/png,image/webp"
-                                      className="hidden"
-                                      onChange={(e) =>
-                                        void handleParticipantFile(
-                                          idx,
-                                          'photo',
-                                          'participant_photo',
-                                          e.target.files?.[0]
-                                        )
-                                      }
-                                    />
-                                  </label>
-                                )}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Additional notes + Privacy Consent */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4 shadow-xs">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Additional Message for our Rishikesh Desk (Optional)
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={additionalNotes}
-                      onChange={(e) => setAdditionalNotes(e.target.value)}
-                      placeholder="Any questions or special arrangements..."
-                      className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#0B2545]"
-                    />
-                  </div>
-                  <label className="flex items-start gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={privacyConsent}
-                      onChange={(e) => setPrivacyConsent(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 accent-[#0B2545] shrink-0"
-                    />
-                    <span className="text-xs text-slate-700 leading-relaxed">
-                      I confirm the above details are accurate and consent to Riddhi Siddhi Yatra Club processing my booking and required ID documents securely. I understand payment confirmation is manually verified by admin before booking approval.
-                    </span>
-                  </label>
-                </div>
-              </motion.div>
-            )}
-
-            {/* ==============================================================
-                STAGE 3: REVIEW BOOKING SUMMARY & PROMO CODE
-               ============================================================== */}
-            {step === 3 && (
-              <motion.div
-                key="stage-3"
-                initial={{ opacity: 0, x: 12 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -12 }}
-                transition={{ duration: 0.18 }}
-                className="space-y-5"
-              >
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                    <div>
-                      <h3 className="font-display font-bold text-base text-[#0B2545]">
-                        Review Your Booking Summary
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Check all details before generating your UPI payment QR.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setStep(1)}
-                      className="text-xs font-bold text-[#0B2545] hover:underline cursor-pointer"
-                    >
-                      Edit
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                    <div className="p-3.5 rounded-xl bg-[#F4F8FC] border border-blue-100">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                        Experience
-                      </p>
-                      <p className="font-bold text-[#0B2545] mt-0.5">{service.name}</p>
-                      <p className="text-xs text-slate-600 mt-0.5">
-                        {selectedPackage ? selectedPackage.name : 'Standard Package'}
-                      </p>
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-[#F4F8FC] border border-blue-100">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                        Date & Guests
-                      </p>
-                      <p className="font-bold text-[#0B2545] mt-0.5 flex items-center gap-1.5">
-                        <Calendar className="w-3.5 h-3.5 text-[#D99B16]" />
-                        {service.formType === 'scooty' || service.formType === 'guide'
-                          ? `${bookingDate} to ${endDate} (${rentalDays}d)`
-                          : bookingDate}
-                      </p>
-                      <p className="text-xs text-slate-600 mt-0.5 flex items-center gap-1.5">
-                        <Users className="w-3.5 h-3.5 text-[#D99B16]" />
-                        {service.formType === 'scooty'
-                          ? `${adults} Scooter(s)`
-                          : `${adults} Adult(s)${children > 0 ? `, ${children} Child(ren)` : ''}`}
-                        {preferredTime ? ` • ${preferredTime}` : ''}
-                      </p>
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 sm:col-span-2 flex flex-wrap justify-between gap-2">
-                      <div>
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                          Customer
-                        </p>
-                        <p className="font-bold text-[#0B2545]">{customerName}</p>
-                      </div>
-                      <div className="text-left sm:text-right">
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                          Mobile
-                        </p>
-                        <p className="font-bold text-[#0B2545] tabular-nums">{mobile}</p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Promo Code & Payment Split */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-                  {activeUnitPrice > 0 && (
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <div className="relative flex-1">
-                        <Tag className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={offerInput}
-                          onChange={(e) => setOfferInput(e.target.value.toUpperCase())}
-                          placeholder="Have an offer / promo code?"
-                          className="w-full min-h-[44px] pl-10 pr-3 py-2 text-sm uppercase border border-slate-300 rounded-xl focus:outline-none focus:border-[#0B2545]"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleApplyOffer}
-                        className="min-h-[44px] px-5 rounded-xl bg-[#0B2545] text-white text-sm font-bold hover:bg-[#134074] cursor-pointer"
-                      >
-                        Apply Offer
-                      </button>
-                    </div>
-                  )}
-
-                  {activeUnitPrice > 0 && settings.allowPartialPayment && settings.advancePaymentPercent > 0 && (
-                    <div>
-                      <p className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
-                        Payment Option
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => setPaymentOption('full')}
-                          className={`p-3.5 rounded-xl border-2 text-left cursor-pointer transition ${
-                            paymentOption === 'full'
-                              ? 'border-[#0B2545] bg-[#EFF6FF]'
-                              : 'border-slate-200 hover:border-slate-300'
-                          }`}
-                        >
-                          <p className="text-sm font-bold text-[#0B2545]">Pay Full Amount</p>
-                          <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
-                            {formatINR(priceBreakdown.totalAmount)} now
-                          </p>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPaymentOption('advance')}
-                          className={`p-3.5 rounded-xl border-2 text-left cursor-pointer transition ${
-                            paymentOption === 'advance'
-                              ? 'border-[#0B2545] bg-[#EFF6FF]'
-                              : 'border-slate-200 hover:border-slate-300'
-                          }`}
-                        >
-                          <p className="text-sm font-bold text-[#0B2545]">
-                            Pay {settings.advancePaymentPercent}% Advance
-                          </p>
-                          <p className="text-xs text-slate-600 mt-0.5">
-                            Balance payable at Rishikesh check-in
-                          </p>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Price Breakdown Box */}
-                  <div className="rounded-2xl bg-[#0B2545] text-white p-5 space-y-2.5">
-                    <div className="flex justify-between text-sm text-slate-200">
-                      <span>Base Subtotal</span>
-                      <span className="font-semibold tabular-nums">
-                        {activeUnitPrice > 0 ? formatINR(priceBreakdown.subtotal) : 'Desk Quote'}
-                      </span>
-                    </div>
-                    {priceBreakdown.additionalCharges > 0 && (
-                      <div className="flex justify-between text-sm text-slate-200">
-                        <span>Additional Charges</span>
-                        <span className="font-semibold tabular-nums">
-                          {formatINR(priceBreakdown.additionalCharges)}
-                        </span>
-                      </div>
-                    )}
-                    {priceBreakdown.discountAmount > 0 && (
-                      <div className="flex justify-between text-sm text-emerald-300">
-                        <span>Offer Discount ({appliedOffer?.code})</span>
-                        <span className="font-semibold tabular-nums">
-                          − {formatINR(priceBreakdown.discountAmount)}
-                        </span>
-                      </div>
-                    )}
-                    <div className="border-t border-white/15 pt-3 flex justify-between items-baseline">
-                      <div>
-                        <p className="text-xs font-bold uppercase tracking-wider text-[#F5B700]">
-                          Total Payable Now
-                        </p>
-                        {paymentOption === 'advance' && priceBreakdown.totalAmount > priceBreakdown.payableNowAmount && (
-                          <p className="text-[11px] text-slate-300 tabular-nums">
-                            Total Trip Value: {formatINR(priceBreakdown.totalAmount)}
-                          </p>
-                        )}
-                      </div>
-                      <span className="text-2xl font-extrabold text-white tabular-nums">
-                        {priceBreakdown.payableNowAmount > 0
-                          ? formatINR(priceBreakdown.payableNowAmount)
-                          : 'Quote Request'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            )}
-
-            {/* ==============================================================
-                STAGE 4: DYNAMIC UPI QR & LARGE "I HAVE PAID" BUTTON (NO UTR!)
-               ============================================================== */}
-            {step === 4 && prepared && (
-              <motion.div
-                key="stage-4"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -12 }}
-                transition={{ duration: 0.22 }}
-                className="space-y-5"
-              >
-                {/* Payment Summary Header Strip */}
-                <div className="rounded-2xl bg-gradient-to-r from-[#0B2545] to-[#134074] text-white p-5 shadow-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                  <div>
-                    <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#F5B700]">
-                      Booking ID: {prepared.bookingId}
-                    </p>
-                    <h3 className="font-display text-lg font-bold mt-0.5">{service.name}</h3>
-                    <p className="text-xs text-slate-200 mt-0.5">
-                      Customer: <strong className="text-white">{customerName}</strong> • Date:{' '}
-                      {bookingDate}
-                    </p>
-                  </div>
-                  <div className="sm:text-right bg-white/10 rounded-xl px-4 py-2.5 border border-white/15">
-                    <p className="text-[11px] uppercase tracking-wider text-[#F5B700] font-bold">
-                      Total Payable Amount
-                    </p>
-                    <p className="text-2xl sm:text-3xl font-extrabold text-white tabular-nums">
-                      {prepared.payableNowAmount > 0
-                        ? formatINR(prepared.payableNowAmount)
-                        : 'Pending Quote'}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Dynamic QR Code & Payment Instructions */}
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
-                  <div className="md:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 flex flex-col items-center justify-center text-center shadow-xs">
-                    {hasPayableAmount && hasQrAvailable ? (
-                      <motion.div
-                        initial={{ opacity: 0, scale: 0.9 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        transition={{ duration: 0.3 }}
-                        className="flex flex-col items-center"
-                      >
-                        <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#0B2545] mb-3">
-                          <QrCode className="w-4 h-4 text-[#D99B16]" />
-                          <span>Scan With Any UPI App</span>
-                        </div>
-                        <div className="p-3 rounded-2xl bg-white border-2 border-[#0B2545] shadow-sm">
-                          <img
-                            src={prepared.qrDataUrl || settings.customQrImageUrl}
-                            alt={`UPI Payment QR Code for ${prepared.bookingId}`}
-                            className="w-52 h-52 object-contain"
-                          />
-                        </div>
-                        {settings.upiId && (
-                          <p className="mt-3 text-xs font-semibold text-slate-700 break-all">
-                            UPI ID: <span className="text-[#0B2545] font-bold">{settings.upiId}</span>
-                          </p>
-                        )}
-                        <p className="text-[11px] text-slate-500 mt-1">
-                          Google Pay • PhonePe • Paytm • BHIM UPI
-                        </p>
-                        {prepared.upiUri && (
-                          <a
-                            href={prepared.upiUri}
-                            className="mt-3 inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-[#EFF6FF] text-[#0B2545] border border-blue-200 text-xs font-bold hover:bg-blue-100 transition"
-                          >
-                            Open UPI App on Mobile
-                          </a>
-                        )}
-                      </motion.div>
-                    ) : (
-                      <div className="py-6 space-y-2.5 text-center">
-                        <div className="w-12 h-12 rounded-2xl bg-[#EFF6FF] text-[#0B2545] flex items-center justify-center mx-auto">
-                          <Info className="w-6 h-6 text-[#D99B16]" />
-                        </div>
-                        <h4 className="font-display font-bold text-sm text-[#0B2545]">
-                          {prepared.payableNowAmount === 0
-                            ? 'Custom Quote Request'
-                            : 'Direct Desk Payment Coordination'}
-                        </h4>
-                        <p className="text-xs text-slate-600 leading-relaxed max-w-xs mx-auto">
-                          {prepared.payableNowAmount === 0
-                            ? 'This service is confirmed with live rates from our Rishikesh desk. Click the button below to submit your booking request.'
-                            : 'UPI QR is currently being updated by Admin. Submit your booking request now and our desk will share official UPI payment details on WhatsApp.'}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="md:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-5 shadow-xs">
-                    <div className="space-y-4">
-                      <h4 className="font-display font-bold text-base text-[#0B2545]">
-                        Simple 2-Step Payment Instructions
-                      </h4>
-                      <ol className="space-y-2.5 text-sm text-slate-700">
-                        <li className="flex items-start gap-2.5">
-                          <span className="w-6 h-6 rounded-full bg-[#0B2545] text-[#F5B700] text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                            1
-                          </span>
-                          <span>
-                            Scan the UPI QR code above using Google Pay, PhonePe, Paytm, or BHIM and pay{' '}
-                            <strong className="text-[#0B2545] tabular-nums">
-                              {prepared.payableNowAmount > 0
-                                ? formatINR(prepared.payableNowAmount)
-                                : 'the confirmed desk amount'}
-                            </strong>
-                            .
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <span className="w-6 h-6 rounded-full bg-[#0B2545] text-[#F5B700] text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                            2
-                          </span>
-                          <span>
-                            Once payment is completed in your UPI app, tap the{' '}
-                            <strong className="text-[#0B2545]">"I HAVE PAID"</strong> button below. No UTR or transaction ID typing needed!
-                          </span>
-                        </li>
-                      </ol>
-
-                      {settings.paymentInstructions && (
-                        <div className="p-3.5 rounded-xl bg-[#F4F8FC] border border-blue-100 text-xs text-slate-700 leading-relaxed">
-                          {settings.paymentInstructions}
-                        </div>
-                      )}
-
-                      <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-950">
-                        <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                        <span>
-                          <strong>Manual Admin Verification:</strong> Clicking "I HAVE PAID" submits a payment verification request. Our team ({ownerName}) verifies your UPI credit manually before marking status as <strong>Payment Verified</strong>.
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* LARGE ATTRACTIVE "I HAVE PAID" CTA BUTTON */}
-                    <div className="space-y-2.5 pt-2">
-                      <button
-                        type="button"
-                        disabled={submitting || alreadySubmitted}
-                        onClick={() => void handleIHavePaidClick()}
-                        className="w-full min-h-[56px] px-6 py-3.5 rounded-2xl bg-gradient-to-r from-[#D99B16] via-[#F5B700] to-[#D99B16] text-[#0B2545] font-display font-extrabold text-base sm:text-lg tracking-wide shadow-lg shadow-[#D99B16]/25 hover:brightness-105 active:scale-[0.98] disabled:opacity-60 transition-all flex items-center justify-center gap-2.5 cursor-pointer"
-                      >
-                        {submitting ? (
-                          <>
-                            <Loader2 className="w-5 h-5 animate-spin" />
-                            <span>Submitting Payment Request...</span>
-                          </>
-                        ) : (
-                          <>
-                            <CheckCircle2 className="w-5 h-5" />
-                            <span>
-                              {hasPayableAmount && hasQrAvailable
-                                ? 'I HAVE PAID'
-                                : 'SUBMIT BOOKING REQUEST'}
-                            </span>
-                          </>
-                        )}
-                      </button>
-                      <p className="text-center text-[11px] text-slate-500">
-                        Protected against duplicate submissions • Booking ID: {prepared.bookingId}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            )}
-
-            {/* ==============================================================
-                STAGE 5: ANIMATED CONFIRMATION & 5 BRAND PDF TEMPLATES
-               ============================================================== */}
-            {step === 5 && createdBooking && (
-              <motion.div
-                key="stage-5"
-                initial={{ opacity: 0, scale: 0.96 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 0.28 }}
-                className="space-y-6"
-              >
-                {/* Success Animation Header */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center shadow-xs">
-                  <motion.div
-                    initial={{ scale: 0 }}
-                    animate={{ scale: 1 }}
-                    transition={{ type: 'spring', stiffness: 260, damping: 18 }}
-                    className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto mb-3 ring-8 ring-emerald-50"
-                  >
-                    <Check className="w-8 h-8 stroke-[3]" />
-                  </motion.div>
-
-                  <h3 className="font-display text-xl sm:text-2xl font-extrabold text-[#0B2545]">
-                    Thank you! Your payment confirmation request has been submitted.
-                  </h3>
-                  <p className="text-sm text-slate-600 mt-2 max-w-xl mx-auto leading-relaxed">
-                    Your booking is currently marked as{' '}
-                    <strong className="text-amber-700">Payment Verification Pending</strong>. Admin ({ownerName}) will manually verify your UPI payment in our bank account and update your status to <strong>Payment Verified</strong> &amp; <strong>Booking Confirmed</strong>.
+              {/* Shortcut to dedicated Bike Rental Fleet when Scooty selected */}
+              {isScooty && onGoToBikeRental && (
+                <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3.5 flex items-center justify-between gap-3">
+                  <p className="text-xs font-semibold text-amber-950">
+                    Want to pick a specific Bike/Scooty with live date availability?
                   </p>
-
-                  {/* Booking ID Copy Pill */}
-                  <div className="mt-5 inline-flex flex-wrap items-center justify-center gap-3 px-4 py-2.5 rounded-2xl bg-[#EFF6FF] border border-blue-200">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                      Booking ID
-                    </span>
-                    <span className="font-mono font-extrabold text-base text-[#0B2545]">
-                      {createdBooking.bookingId}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyBookingId(createdBooking.bookingId)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B2545] text-white text-xs font-semibold hover:bg-[#134074] cursor-pointer"
-                    >
-                      <Copy className="w-3.5 h-3.5" /> Copy
-                    </button>
-                  </div>
-                </div>
-
-                {/* 5 Colourful Brand PDF Templates Picker */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h4 className="font-display font-bold text-base text-[#0B2545] flex items-center gap-2">
-                        <FileText className="w-4 h-4 text-[#D99B16]" />
-                        <span>Download or Print Branded PDF Documents</span>
-                      </h4>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Choose from 5 official Riddhi Siddhi Yatra Club templates with Royal Navy &amp; Gold styling.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                    {PDF_TEMPLATE_OPTIONS.map((tpl) => (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        onClick={() => setSelectedPdfTemplate(tpl.id)}
-                        className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                          selectedPdfTemplate === tpl.id
-                            ? 'border-[#0B2545] bg-[#EFF6FF] ring-2 ring-[#0B2545]/15'
-                            : 'border-slate-200 hover:border-slate-300'
-                        }`}
-                      >
-                        <p className="text-xs font-bold text-[#0B2545] leading-tight">
-                          {tpl.shortLabel}
-                        </p>
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadPdf(selectedPdfTemplate, 'download')}
-                      className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0B2545] text-white text-sm font-bold hover:bg-[#134074] transition cursor-pointer"
-                    >
-                      <Download className="w-4 h-4 text-[#F5B700]" />
-                      <span>
-                        Download{' '}
-                        {PDF_TEMPLATE_OPTIONS.find((t) => t.id === selectedPdfTemplate)?.shortLabel} PDF
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadPdf(selectedPdfTemplate, 'print')}
-                      className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-[#0B2545] text-sm font-bold hover:bg-slate-50 transition cursor-pointer"
-                    >
-                      <Printer className="w-4 h-4" />
-                      <span>Print</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Next Action Strip */}
-                <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
-                    onClick={() => onTrackBooking(createdBooking.bookingId, createdBooking.mobile)}
-                    className="inline-flex items-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#F5B700] text-[#0B2545] text-sm font-bold hover:bg-[#ffca2c] cursor-pointer"
+                    onClick={() => {
+                      onClose();
+                      onGoToBikeRental();
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#0B2545] text-white text-[11px] font-bold shrink-0 cursor-pointer"
                   >
-                    <Sparkles className="w-4 h-4" />
-                    <span>Track My Booking Status</span>
+                    Open Bike Fleet
                   </button>
-
-                  <a
-                    href={buildWhatsAppLink(
-                      settings.whatsappNumber,
-                      `Hello Riddhi Siddhi Yatra Club, I just submitted booking ${createdBooking.bookingId} for ${createdBooking.serviceName} (${createdBooking.bookingDate}). Please check my payment confirmation.`
-                    )}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#25D366] text-white text-sm font-bold hover:bg-[#1ebe5d]"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    <span>Message Desk on WhatsApp</span>
-                  </a>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* Sticky Bottom Navigation Bar inside Modal (Stages 1-4) */}
-        {step < 5 && (
-          <div className="bg-white border-t border-slate-200 px-5 sm:px-7 py-3.5 flex items-center justify-between gap-3 shrink-0">
-            <div>
-              {step > 1 ? (
-                <button
-                  type="button"
-                  onClick={() => setStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3 | 4) : s))}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  <span>Back</span>
-                </button>
-              ) : (
-                <div>
-                  <p className="text-[11px] text-slate-500 uppercase font-bold tracking-wider">
-                    Estimated Total
-                  </p>
-                  <p className="text-base sm:text-lg font-extrabold text-[#0B2545] tabular-nums">
-                    {priceBreakdown.totalAmount > 0
-                      ? formatINR(priceBreakdown.totalAmount)
-                      : 'Desk Quote'}
-                  </p>
                 </div>
               )}
-            </div>
 
-            {step === 1 && (
+              {/* Package Cards (only if admin configured packages for this service) */}
+              {servicePackages.length > 0 && (
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                    Select Package
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {servicePackages.map((pkg) => {
+                      const active = pkg.id === selectedPackage?.id;
+                      return (
+                        <button
+                          key={pkg.id}
+                          type="button"
+                          onClick={() => setSelectedPackageId(pkg.id)}
+                          className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                            active
+                              ? 'border-[#D99B16] bg-amber-50/70'
+                              : 'border-slate-200 bg-white hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-extrabold text-[#0B2545]">{pkg.name}</span>
+                            <span className="text-xs font-extrabold text-[#D99B16] shrink-0">
+                              {pkg.price > 0 ? formatINR(pkg.price) : 'Ask Price'}
+                            </span>
+                          </div>
+                          {pkg.duration && (
+                            <p className="text-[11px] text-slate-500 mt-0.5">{pkg.duration}</p>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Customer Name & Mobile Number */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                    Customer Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    placeholder="Enter your full name"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-[#0B2545] outline-none focus:border-[#0B2545]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                    Mobile Number *
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    inputMode="numeric"
+                    value={mobile}
+                    onChange={(e) => setMobile(e.target.value)}
+                    placeholder="10-digit WhatsApp / Call number"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-[#0B2545] outline-none focus:border-[#0B2545]"
+                  />
+                </div>
+              </div>
+
+              {/* Date(s) & Persons */}
+              <div className={`grid grid-cols-1 ${needsCheckoutDate ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                    {isCamping ? 'Check-in Date *' : isScooty ? 'Pickup Date *' : 'Booking Date *'}
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    min={minDate}
+                    value={bookingDate}
+                    onChange={(e) => setBookingDate(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-bold text-[#0B2545] outline-none focus:border-[#0B2545]"
+                  />
+                </div>
+
+                {needsCheckoutDate && (
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                      {isCamping ? 'Check-out Date *' : 'Return Date *'}
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      min={addDaysIso(bookingDate || minDate, 1)}
+                      value={endDate}
+                      onChange={(e) => setEndDate(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-bold text-[#0B2545] outline-none focus:border-[#0B2545]"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                    Number of Persons *
+                  </label>
+                  <div className="flex items-center justify-between px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50">
+                    <button
+                      type="button"
+                      onClick={() => setPersons((p) => Math.max(1, p - 1))}
+                      disabled={persons <= 1}
+                      className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#0B2545] disabled:opacity-40 cursor-pointer"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="font-display text-base font-extrabold text-[#0B2545]">
+                      {persons}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPersons((p) => Math.min(50, p + 1))}
+                      className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#0B2545] cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* CONDITIONAL ONLY: Bungee Jumping Safety & Eligibility */}
+              {isBungee && (
+                <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={bungeeSafetyConfirmed}
+                    onChange={(e) => setBungeeSafetyConfirmed(e.target.checked)}
+                    className="mt-0.5 rounded accent-[#0B2545]"
+                  />
+                  <span>
+                    <strong>Required Bungee Safety Eligibility:</strong> All jumpers are at least 12 years old, weigh between 40–110 kg, and do not have severe heart, spine, or pregnancy conditions.
+                  </span>
+                </label>
+              )}
+
+              {/* CONDITIONAL ONLY: Train / Flight / Bus Journey Details */}
+              {isTicket && (
+                <div className="rounded-2xl bg-[#F4F8FC] border border-blue-100 p-3.5 space-y-3">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B2545]">
+                    Required Journey &amp; Passenger Details
+                  </p>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      required
+                      value={travelFrom}
+                      onChange={(e) => setTravelFrom(e.target.value)}
+                      placeholder="From City / Station *"
+                      className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-[#0B2545] outline-none"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={travelTo}
+                      onChange={(e) => setTravelTo(e.target.value)}
+                      placeholder="To City / Station *"
+                      className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-[#0B2545] outline-none"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={travelClass}
+                    onChange={(e) => setTravelClass(e.target.value)}
+                    placeholder="Class / Seat preference (e.g. 3AC, Sleeper, Economy, Volvo AC)"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-[#0B2545] outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={passengerDetailsNote}
+                    onChange={(e) => setPassengerDetailsNote(e.target.value)}
+                    placeholder="Passenger names & ages (e.g. Rahul 28M, Priya 26F)"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-[#0B2545] outline-none"
+                  />
+                </div>
+              )}
+
+              {/* CONDITIONAL ONLY: Chardham Passenger & Emergency Contact */}
+              {isChardham && (
+                <div className="rounded-2xl bg-[#F4F8FC] border border-blue-100 p-3.5 space-y-3">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B2545]">
+                    Required Chardham Yatra Details
+                  </p>
+                  <input
+                    type="tel"
+                    required
+                    inputMode="numeric"
+                    value={emergencyContact}
+                    onChange={(e) => setEmergencyContact(e.target.value)}
+                    placeholder="Emergency Family Contact Number (10 digits) *"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-[#0B2545] outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={passengerDetailsNote}
+                    onChange={(e) => setPassengerDetailsNote(e.target.value)}
+                    placeholder="Yatri names & ages / Pickup city (Haridwar / Rishikesh / Dehradun)"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-[#0B2545] outline-none"
+                  />
+                </div>
+              )}
+
+              {/* CONDITIONAL ONLY: Driving Licence for Scooty / Bike */}
+              {isScooty && (
+                <div className="rounded-2xl bg-[#F4F8FC] border border-blue-100 p-3.5 space-y-2">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B2545]">
+                    Required Driving Licence Photo *
+                  </p>
+                  <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-slate-300 bg-white hover:border-[#0B2545] text-xs font-bold text-[#0B2545] cursor-pointer">
+                    <Upload className="w-4 h-4 text-[#D99B16]" />
+                    {uploadingDl
+                      ? 'Optimizing image...'
+                      : drivingLicenceDoc
+                        ? `Uploaded: ${drivingLicenceDoc.fileName}`
+                        : 'Upload Driving Licence Front Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => void handleUploadDrivingLicence(e.target.files?.[0])}
+                    />
+                  </label>
+                </div>
+              )}
+
+              {/* One Optional Message */}
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                  Optional Message <span className="text-slate-400 font-normal normal-case">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={optionalMessage}
+                  onChange={(e) => setOptionalMessage(e.target.value)}
+                  placeholder="Preferred time slot or any special request..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-[#0B2545] outline-none focus:border-[#0B2545]"
+                />
+              </div>
+
               <button
-                type="button"
-                onClick={goFromStage1To2}
-                className="inline-flex items-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl bg-[#0B2545] text-white text-sm font-bold hover:bg-[#134074] active:scale-[0.98] transition cursor-pointer"
+                type="submit"
+                className="w-full py-3.5 px-5 rounded-2xl bg-[#D99B16] hover:bg-[#c58a10] text-[#0B2545] font-display font-extrabold text-sm sm:text-base shadow-md flex items-center justify-center gap-2 cursor-pointer"
               >
-                <span>Continue to Details</span>
-                <ArrowRight className="w-4 h-4 text-[#F5B700]" />
+                Review Summary &amp; Price
+                <ArrowRight className="w-4 h-4" />
               </button>
-            )}
+            </form>
+          )}
 
-            {step === 2 && (
-              <button
-                type="button"
-                onClick={goFromStage2To3}
-                className="inline-flex items-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl bg-[#0B2545] text-white text-sm font-bold hover:bg-[#134074] active:scale-[0.98] transition cursor-pointer"
-              >
-                <span>Review Booking</span>
-                <ArrowRight className="w-4 h-4 text-[#F5B700]" />
-              </button>
-            )}
+          {/* =============================================================== */}
+          {/* STEP 2: BOOKING SUMMARY & TOTAL PRICE -> CONFIRM BOOKING        */}
+          {/* =============================================================== */}
+          {step === 'summary' && (
+            <div className="space-y-4">
+              <div className="rounded-2xl bg-[#F4F8FC] border border-blue-100 p-4 space-y-2.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Service</span>
+                  <span className="font-extrabold text-[#0B2545]">{service.name}</span>
+                </div>
+                {selectedPackage && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Package</span>
+                    <span className="font-bold text-[#0B2545]">{selectedPackage.name}</span>
+                  </div>
+                )}
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Guest Name</span>
+                  <span className="font-bold text-[#0B2545]">{customerName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Mobile</span>
+                  <span className="font-bold text-[#0B2545]">+91 {normalizeDigits(mobile)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Date</span>
+                  <span className="font-bold text-[#0B2545]">
+                    {bookingDate}
+                    {needsCheckoutDate ? ` → ${endDate} (${durationDays} day${durationDays > 1 ? 's' : ''})` : ''}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Persons</span>
+                  <span className="font-bold text-[#0B2545]">{persons}</span>
+                </div>
+                {isTicket && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Route</span>
+                    <span className="font-bold text-[#0B2545]">
+                      {travelFrom} → {travelTo}
+                    </span>
+                  </div>
+                )}
+              </div>
 
-            {step === 3 && (
-              <button
-                type="button"
-                disabled={preparing}
-                onClick={() => void handleProceedToPayment()}
-                className="inline-flex items-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl bg-[#F5B700] text-[#0B2545] text-sm font-extrabold hover:bg-[#ffca2c] active:scale-[0.98] disabled:opacity-60 transition cursor-pointer shadow-sm"
-              >
-                {preparing ? (
+              {/* Promo Code */}
+              {hasConfiguredPrice && offers.some((o) => o.active) && (
+                <div>
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <Tag className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={promoInput}
+                        onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                        placeholder="Promo code (optional)"
+                        className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 text-xs font-bold uppercase text-[#0B2545] outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleApplyPromo}
+                      className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-[#0B2545] cursor-pointer"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                  {promoMsg && (
+                    <p className={`text-[11px] mt-1 font-semibold ${appliedOffer ? 'text-emerald-700' : 'text-rose-600'}`}>
+                      {promoMsg}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Advance vs Full */}
+              {hasConfiguredPrice &&
+                settings.allowPartialPayment &&
+                settings.advancePaymentPercent > 0 &&
+                settings.advancePaymentPercent < 100 && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentOption('advance')}
+                      className={`p-3 rounded-2xl border-2 text-left cursor-pointer ${
+                        paymentOption === 'advance'
+                          ? 'border-[#D99B16] bg-amber-50/70'
+                          : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <p className="text-xs font-extrabold text-[#0B2545]">
+                        Pay {settings.advancePaymentPercent}% Advance
+                      </p>
+                      <p className="text-[11px] text-slate-500">Pay rest at arrival</p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentOption('full')}
+                      className={`p-3 rounded-2xl border-2 text-left cursor-pointer ${
+                        paymentOption === 'full'
+                          ? 'border-[#0B2545] bg-[#F4F8FC]'
+                          : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <p className="text-xs font-extrabold text-[#0B2545]">Pay Full Amount</p>
+                      <p className="text-[11px] text-slate-500">Complete upfront</p>
+                    </button>
+                  </div>
+                )}
+
+              {/* Price Summary Box */}
+              <div className="rounded-2xl border-2 border-[#0B2545]/15 bg-white p-4 space-y-2 text-xs">
+                {hasConfiguredPrice ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Preparing UPI QR...</span>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Subtotal</span>
+                      <span className="font-bold text-[#0B2545]">{formatINR(liveSummary.subtotal)}</span>
+                    </div>
+                    {liveSummary.additionalCharges > 0 && (
+                      <div className="flex justify-between text-slate-600">
+                        <span>Additional Charges</span>
+                        <span className="font-bold text-[#0B2545]">{formatINR(liveSummary.additionalCharges)}</span>
+                      </div>
+                    )}
+                    {liveSummary.discountAmount > 0 && (
+                      <div className="flex justify-between text-emerald-700 font-semibold">
+                        <span>Discount</span>
+                        <span>- {formatINR(liveSummary.discountAmount)}</span>
+                      </div>
+                    )}
+                    <div className="pt-2 border-t border-slate-200 flex justify-between text-base font-extrabold text-[#0B2545]">
+                      <span>Total Price</span>
+                      <span>{formatINR(liveSummary.totalAmount)}</span>
+                    </div>
+                    <div className="flex justify-between text-xs font-bold text-amber-800">
+                      <span>Payable Now</span>
+                      <span>{formatINR(liveSummary.payableNowAmount)}</span>
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    <strong>Fare / Package Quote:</strong> Our Rishikesh desk will verify live availability and share the exact tariff with you on WhatsApp/call. No online payment required right now.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setStep('details')}
+                  className="px-4 py-3.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-[#0B2545] font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleConfirmBookingPrepare()}
+                  className="flex-1 py-3.5 px-5 rounded-2xl bg-[#D99B16] hover:bg-[#c58a10] disabled:opacity-50 text-[#0B2545] font-display font-extrabold text-sm sm:text-base shadow-md flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Generating Booking ID...
+                    </>
+                  ) : (
+                    <>
+                      <CalendarDays className="w-4 h-4" />
+                      CONFIRM BOOKING
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* =============================================================== */}
+          {/* STEP 3: UPI QR PAYMENT & "I HAVE PAID" BUTTON                   */}
+          {/* =============================================================== */}
+          {step === 'payment' && prepared && (
+            <div className="space-y-5 text-center">
+              <div className="rounded-2xl bg-[#0B2545] text-white p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#F5B700]">
+                  Booking ID: {prepared.bookingId}
+                </p>
+                <p className="font-display text-2xl font-extrabold mt-1">
+                  {prepared.payableNowAmount > 0
+                    ? `Pay ${formatINR(prepared.payableNowAmount)}`
+                    : 'Submit Booking Request'}
+                </p>
+                <p className="text-xs text-blue-100 mt-0.5">
+                  {customerName} • {service.name}
+                </p>
+              </div>
+
+              {prepared.payableNowAmount > 0 ? (
+                <div className="flex flex-col items-center space-y-3">
+                  {prepared.qrDataUrl ? (
+                    <div className="p-3.5 rounded-3xl bg-white border-2 border-[#0B2545] shadow-md">
+                      <img
+                        src={prepared.qrDataUrl}
+                        alt="Dynamic UPI QR Code"
+                        className="w-52 h-52 object-contain"
+                      />
+                    </div>
+                  ) : settings.customQrImageUrl ? (
+                    <div className="p-3.5 rounded-3xl bg-white border-2 border-[#0B2545] shadow-md">
+                      <img
+                        src={settings.customQrImageUrl}
+                        alt="Official Payment QR"
+                        className="w-52 h-52 object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="w-full rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-950 text-left">
+                      UPI ID is not set yet in Admin Settings. Tap <strong>&ldquo;I HAVE PAID&rdquo;</strong> to submit your booking request and receive payment details from our Rishikesh desk on WhatsApp.
+                    </div>
+                  )}
+
+                  {settings.upiId && (
+                    <p className="text-xs font-bold text-[#0B2545] inline-flex items-center gap-1.5">
+                      <QrCode className="w-3.5 h-3.5 text-[#D99B16]" />
+                      UPI ID: <span className="font-mono bg-slate-100 px-2 py-0.5 rounded-lg">{settings.upiId}</span>
+                    </p>
+                  )}
+
+                  <p className="text-xs text-slate-600 max-w-md leading-relaxed">
+                    Scan using Google Pay, PhonePe, Paytm, or any UPI app. After payment, tap <strong>&ldquo;I HAVE PAID&rdquo;</strong> below.
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-2xl bg-[#F4F8FC] border border-blue-100 p-4 text-xs text-slate-700 text-left">
+                  Click below to register your request with Booking ID <strong>{prepared.bookingId}</strong>. Our Rishikesh desk will contact you shortly with exact fare &amp; seat confirmation.
+                </div>
+              )}
+
+              <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3.5 text-left text-[11px] text-amber-950 flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#0B2545] shrink-0 mt-0.5" />
+                <span>
+                  Your booking stays in <strong>Payment Verification Pending</strong> status until our admin manually verifies your payment in our bank/UPI account.
+                </span>
+              </div>
+
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSubmitFinal()}
+                className="w-full py-4 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-display font-extrabold text-base shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    Submitting Request...
                   </>
                 ) : (
                   <>
-                    <span>Proceed to Payment</span>
-                    <ArrowRight className="w-4 h-4" />
+                    <CheckCircle2 className="w-5 h-5" />
+                    {prepared.payableNowAmount > 0 ? 'I HAVE PAID' : 'SUBMIT BOOKING REQUEST'}
                   </>
                 )}
               </button>
-            )}
+            </div>
+          )}
 
-            {step === 4 && (
-              <span className="text-xs font-medium text-slate-500 hidden sm:inline">
-                Complete UPI scan and tap "I HAVE PAID" above
-              </span>
-            )}
-          </div>
-        )}
-      </motion.div>
+          {/* =============================================================== */}
+          {/* STEP 4: BOOKING SUCCESS SCREEN                                  */}
+          {/* =============================================================== */}
+          {step === 'success' && savedBooking && (
+            <div className="space-y-5 text-center">
+              <div className="w-16 h-16 rounded-2xl bg-emerald-500 text-white flex items-center justify-center mx-auto shadow-lg">
+                <Sparkles className="w-8 h-8" />
+              </div>
+
+              <div>
+                <h3 className="font-display text-2xl font-extrabold text-[#0B2545]">
+                  Thank You! Booking Submitted
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                  Your payment confirmation request has been submitted. Our admin will manually verify your payment and confirm your booking.
+                </p>
+              </div>
+
+              <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-[#0B2545] text-white">
+                <span className="text-[11px] uppercase tracking-wider text-[#F5B700] font-bold">
+                  Booking ID
+                </span>
+                <span className="font-mono text-base font-extrabold">{savedBooking.bookingId}</span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyBookingId()}
+                  className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
+                  aria-label="Copy Booking ID"
+                >
+                  {copiedId ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
+                </button>
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowWhatsAppModal(true)}
+                  className="w-full py-3.5 px-5 rounded-2xl bg-[#25D366] hover:bg-[#1fb959] text-white font-display font-extrabold text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  WhatsApp / WhatsApp Business par Bhejein
+                </button>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      generateBrandPdf({
+                        template: 'booking_request',
+                        booking: savedBooking,
+                        settings,
+                        service,
+                        mode: 'download',
+                      })
+                    }
+                    className="py-3 px-4 rounded-2xl bg-[#0B2545] hover:bg-[#133A6B] text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-[#F5B700]" />
+                    Download Booking PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = savedBooking.bookingId;
+                      const mob = savedBooking.mobile;
+                      onClose();
+                      if (onTrackBooking) {
+                        onTrackBooking(id, mob);
+                      } else if (onGoToTrack) {
+                        onGoToTrack(id);
+                      }
+                    }}
+                    className="py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-[#0B2545] font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    Track My Booking
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {showWhatsAppModal && savedBooking && (
+        <WhatsAppAppSelectorModal
+          phoneNumber={settings.whatsappNumber}
+          message={hindiWhatsAppMessage}
+          onClose={() => setShowWhatsAppModal(false)}
+        />
+      )}
     </div>
   );
 }

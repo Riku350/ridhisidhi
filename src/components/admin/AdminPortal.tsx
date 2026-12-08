@@ -3,7 +3,9 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ArrowLeft,
   BarChart3,
+  BedDouble,
   BellRing,
+  Bike,
   Briefcase,
   CalendarCheck2,
   Image as ImageIcon,
@@ -39,12 +41,23 @@ import type {
   WebsiteSettings,
 } from '../../types/models';
 import { AdminBookingsView } from './AdminBookingsView';
+import { AdminBikeRentalView } from './AdminBikeRentalView';
+import { AdminRoomManagementView } from './AdminRoomManagementView';
 import { AdminCatalogView } from './AdminCatalogView';
 import { AdminSiteAndGalleryView } from './AdminSiteAndGalleryView';
 import { AdminBannerManager } from './AdminBannerManager';
 import { useToast } from '../Toast';
 
-type AdminTab = 'bookings' | 'banners' | 'services' | 'offers' | 'settings' | 'gallery' | 'reports';
+type AdminTab =
+  | 'bookings'
+  | 'rooms'
+  | 'bike_rental'
+  | 'banners'
+  | 'services'
+  | 'offers'
+  | 'settings'
+  | 'gallery'
+  | 'reports';
 
 interface AdminPortalProps {
   settings: WebsiteSettings;
@@ -55,6 +68,8 @@ interface AdminPortalProps {
   gallery: GalleryPhoto[];
   hasDbServices: boolean;
   onRefreshSite: () => Promise<void>;
+  onRefreshRentals: () => Promise<void>;
+  onRefreshRooms: () => Promise<void>;
   onExitAdmin: () => void;
 }
 
@@ -67,6 +82,8 @@ export function AdminPortal({
   gallery,
   hasDbServices,
   onRefreshSite,
+  onRefreshRentals,
+  onRefreshRooms,
   onExitAdmin,
 }: AdminPortalProps) {
   const { notify } = useToast();
@@ -86,6 +103,8 @@ export function AdminPortal({
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [logs, setLogs] = useState<BookingStatusLog[]>([]);
   const [loadingData, setLoadingData] = useState(false);
+  const [pendingBikeCount, setPendingBikeCount] = useState(0);
+  const [pendingRoomCount, setPendingRoomCount] = useState(0);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (currentUser) => {
@@ -249,6 +268,18 @@ export function AdminPortal({
       label: 'Dashboard & Bookings',
       icon: CalendarCheck2,
       badge: pendingPaymentCount > 0 ? pendingPaymentCount : undefined,
+    },
+    {
+      id: 'rooms',
+      label: 'Room Booking Manager',
+      icon: BedDouble,
+      badge: pendingRoomCount > 0 ? pendingRoomCount : undefined,
+    },
+    {
+      id: 'bike_rental',
+      label: 'Bike & Scooty Rental',
+      icon: Bike,
+      badge: pendingBikeCount > 0 ? pendingBikeCount : undefined,
     },
     { id: 'banners', label: 'Banner Manager', icon: Layers },
     { id: 'services', label: 'Services & Packages', icon: Briefcase },
@@ -471,6 +502,24 @@ export function AdminPortal({
               loading={loadingData}
               filterPresetRequest={bookingFilterNonce}
               onRefresh={loadAdminData}
+            />
+          )}
+
+          {activeTab === 'rooms' && (
+            <AdminRoomManagementView
+              adminEmail={user?.email || ''}
+              settings={settings}
+              onDataChanged={onRefreshRooms}
+              onPendingCountChange={setPendingRoomCount}
+            />
+          )}
+
+          {activeTab === 'bike_rental' && (
+            <AdminBikeRentalView
+              settings={settings}
+              adminEmail={user?.email || ''}
+              onRefreshPublicRentals={onRefreshRentals}
+              onPendingCountChange={setPendingBikeCount}
             />
           )}
 

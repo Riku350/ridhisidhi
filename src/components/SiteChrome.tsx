@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import {
+  BedDouble,
+  Bike,
   CalendarCheck,
   Compass,
   Home,
-  Images,
   Mail,
   MapPin,
   Menu,
@@ -19,6 +20,9 @@ import { buildTelLink, buildWhatsAppLink, isValidImageSrc } from '../lib/utils';
 
 export type ActiveRoute =
   | 'home'
+  | 'explore'
+  | 'rooms'
+  | 'bike-rental'
   | 'activities'
   | 'chardham'
   | 'travel'
@@ -41,12 +45,11 @@ interface HeaderProps {
 export function SiteHeader({ settings, activeRoute, onNavigate, onQuickBook }: HeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const navItems: { label: string; route: ActiveRoute }[] = [
+  const navItems: { label: string; route: ActiveRoute; highlight?: 'rooms' | 'bike' }[] = [
     { label: 'Home', route: 'home' },
-    { label: 'Activities', route: 'activities' },
-    { label: 'Chardham', route: 'chardham' },
-    { label: 'Travel', route: 'travel' },
-    { label: 'Gallery', route: 'gallery' },
+    { label: 'Explore', route: 'explore' },
+    { label: 'Room Booking', route: 'rooms', highlight: 'rooms' },
+    { label: 'Bike Rental', route: 'bike-rental', highlight: 'bike' },
     { label: 'My Booking', route: 'track' },
     { label: 'Contact', route: 'contact' },
   ];
@@ -85,10 +88,28 @@ export function SiteHeader({ settings, activeRoute, onNavigate, onQuickBook }: H
         {/* Zone 2: Clean Desktop Navigation */}
         <nav
           aria-label="Primary navigation"
-          className="hidden lg:flex items-center gap-5 text-sm font-medium text-slate-200"
+          className="hidden lg:flex items-center gap-4 text-sm font-medium text-slate-200"
         >
           {navItems.map((item) => {
             const isActive = activeRoute === item.route;
+            if (item.highlight) {
+              const Icon = item.highlight === 'rooms' ? BedDouble : Bike;
+              return (
+                <button
+                  key={item.route}
+                  type="button"
+                  onClick={() => handleNav(item.route)}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-3 py-1.5 rounded-xl border transition-colors cursor-pointer font-bold ${
+                    isActive
+                      ? 'bg-[#F5B700] text-[#0B2545] border-[#F5B700]'
+                      : 'bg-white/10 text-[#F5B700] border-[#F5B700]/40 hover:bg-[#F5B700] hover:text-[#0B2545]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            }
             return (
               <button
                 key={item.route}
@@ -106,12 +127,25 @@ export function SiteHeader({ settings, activeRoute, onNavigate, onQuickBook }: H
           })}
         </nav>
 
-        {/* Zone 3: Golden CTA + Mobile Menu Button */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Zone 3: Golden CTA + Mobile Bike Rental & Menu Button */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleNav('bike-rental')}
+            className={`lg:hidden inline-flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap shrink-0 cursor-pointer ${
+              activeRoute === 'bike-rental'
+                ? 'bg-[#F5B700] text-[#0B2545] border-[#F5B700]'
+                : 'bg-white/10 text-[#F5B700] border-[#F5B700]/40 hover:bg-white/20'
+            }`}
+          >
+            <Bike className="w-3.5 h-3.5 shrink-0" />
+            <span>Bike Rental</span>
+          </button>
+
           <button
             type="button"
             onClick={onQuickBook}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[38px] md:min-h-[42px] px-3.5 md:px-5 py-2 text-xs md:text-sm font-bold text-[#0B2545] bg-[#F5B700] rounded-xl hover:bg-[#ffca2c] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[38px] md:min-h-[42px] px-3 md:px-5 py-2 text-xs md:text-sm font-bold text-[#0B2545] bg-[#F5B700] rounded-xl hover:bg-[#ffca2c] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
           >
             <CalendarCheck className="w-4 h-4 hidden sm:inline" />
             <span>Book Now</span>
@@ -133,11 +167,15 @@ export function SiteHeader({ settings, activeRoute, onNavigate, onQuickBook }: H
         <div className="lg:hidden border-t border-white/10 bg-[#081D38] px-4 py-4 space-y-1.5">
           <div className="grid grid-cols-2 gap-2">
             {[
+              { label: '🏨 Room Booking', route: 'rooms' as ActiveRoute },
+              { label: '🏍️ Bike & Scooty Rental', route: 'bike-rental' as ActiveRoute },
+              { label: '🧭 Explore All Services', route: 'explore' as ActiveRoute },
               { label: 'Adventure Activities', route: 'activities' as ActiveRoute },
               { label: 'Chardham & Yatra', route: 'chardham' as ActiveRoute },
               { label: 'Travel & Tickets', route: 'travel' as ActiveRoute },
-              { label: 'About Us', route: 'about' as ActiveRoute },
+              { label: 'Photo Gallery', route: 'gallery' as ActiveRoute },
               { label: 'My Booking', route: 'track' as ActiveRoute },
+              { label: 'About Us', route: 'about' as ActiveRoute },
               { label: 'Contact & Desk', route: 'contact' as ActiveRoute },
             ].map((item) => (
               <button
@@ -196,18 +234,18 @@ export function MobileBottomNav({ activeRoute, onNavigate }: MobileBottomNavProp
     {
       id: 'explore',
       label: 'Explore',
-      route: 'activities',
+      route: 'explore',
       icon: Compass,
-      matchRoutes: ['activities', 'chardham', 'travel'],
+      matchRoutes: ['explore', 'activities', 'chardham', 'travel', 'bike-rental'],
     },
+    { id: 'rooms', label: 'Rooms', route: 'rooms', icon: BedDouble, matchRoutes: ['rooms'] },
     { id: 'track', label: 'My Booking', route: 'track', icon: TicketCheck, matchRoutes: ['track'] },
-    { id: 'gallery', label: 'Gallery', route: 'gallery', icon: Images, matchRoutes: ['gallery'] },
     {
       id: 'contact',
       label: 'Contact',
       route: 'contact',
       icon: Phone,
-      matchRoutes: ['contact', 'about'],
+      matchRoutes: ['contact', 'about', 'gallery'],
     },
   ];
 
@@ -352,6 +390,9 @@ export function SiteFooter({ settings, onNavigate }: FooterProps) {
             <ul className="space-y-2.5 text-sm">
               {[
                 { label: 'Home', route: 'home' as ActiveRoute },
+                { label: '🧭 Explore All Services', route: 'explore' as ActiveRoute },
+                { label: '🏨 Room Booking', route: 'rooms' as ActiveRoute },
+                { label: '🏍️ Bike & Scooty Rental', route: 'bike-rental' as ActiveRoute },
                 { label: 'Adventure Activities', route: 'activities' as ActiveRoute },
                 { label: 'Chardham & Spiritual', route: 'chardham' as ActiveRoute },
                 { label: 'Travel & Tickets', route: 'travel' as ActiveRoute },

@@ -413,16 +413,474 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidRentalBookingId(id) {
+      return id is string && id.size() >= 10 && id.size() <= 32 && id.matches('^RSBR-[0-9]{4}-[A-Z0-9]{5,10}$');
+    }
+
+    function isValidRoomBookingId(id) {
+      return id is string && id.size() >= 10 && id.size() <= 32 && id.matches('^RSRM-[0-9]{4}-[A-Z0-9]{5,10}$');
+    }
+
+    function isValidAnyBookingId(id) {
+      return isValidBookingId(id) || isValidRentalBookingId(id) || isValidRoomBookingId(id);
+    }
+
     function isValidStatusLog(data) {
       return data.keys().hasAll(['bookingId', 'newStatus', 'actionType', 'actorEmail', 'createdAt'])
         && data.keys().hasOnly(['bookingId', 'previousStatus', 'newStatus', 'actionType', 'actorEmail', 'note', 'createdAt'])
-        && isValidBookingId(data.bookingId)
+        && isValidAnyBookingId(data.bookingId)
         && isOptString(data, 'previousStatus', 60)
         && data.newStatus is string && data.newStatus.size() >= 2 && data.newStatus.size() <= 60
         && data.actionType is string && data.actionType.size() >= 2 && data.actionType.size() <= 60
         && data.actorEmail is string && data.actorEmail.size() >= 2 && data.actorEmail.size() <= 160
         && isOptString(data, 'note', 500)
         && data.createdAt is timestamp;
+    }
+
+    function isValidRentalVehicle(data) {
+      return data.keys().hasAll([
+          'slug', 'name', 'brand', 'model', 'category', 'description',
+          'perDayPrice', 'securityDeposit', 'availabilityStatus', 'fuelPolicy',
+          'helmetAvailability', 'pickupLocation', 'minAge', 'requiresDrivingLicence',
+          'requiresAdditionalId', 'requiresLivePhoto', 'active', 'sortOrder',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slug', 'name', 'brand', 'model', 'category', 'images', 'description',
+          'perHourPrice', 'perDayPrice', 'securityDeposit', 'additionalCharges',
+          'availabilityStatus', 'fuelPolicy', 'helmetAvailability', 'rentalTerms',
+          'depositRefundPolicy', 'pickupLocation', 'features', 'minAge',
+          'requiresDrivingLicence', 'requiresAdditionalId', 'requiresLivePhoto',
+          'active', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 80
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 80
+        && data.category in ['scooty', 'scooter', 'motorcycle', 'premium_bike', 'other']
+        && (!('images' in data) || isStringList(data.images, 10))
+        && data.description is string && data.description.size() <= 3000
+        && isOptNumber(data, 'perHourPrice', 0, 100000)
+        && data.perDayPrice is number && data.perDayPrice >= 0 && data.perDayPrice <= 500000
+        && data.securityDeposit is number && data.securityDeposit >= 0 && data.securityDeposit <= 500000
+        && isOptNumber(data, 'additionalCharges', 0, 100000)
+        && data.availabilityStatus in ['available', 'unavailable', 'maintenance']
+        && data.fuelPolicy is string && data.fuelPolicy.size() <= 500
+        && data.helmetAvailability is string && data.helmetAvailability.size() <= 300
+        && isOptString(data, 'rentalTerms', 4000)
+        && isOptString(data, 'depositRefundPolicy', 2000)
+        && data.pickupLocation is string && data.pickupLocation.size() <= 250
+        && (!('features' in data) || isStringList(data.features, 20))
+        && data.minAge is number && data.minAge >= 16 && data.minAge <= 75
+        && data.requiresDrivingLicence is bool
+        && data.requiresAdditionalId is bool
+        && data.requiresLivePhoto is bool
+        && data.active is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 999
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRentalVehiclePrivate(data, vehicleId) {
+      return data.keys().hasAll(['vehicleId', 'registrationNumber', 'updatedAt'])
+        && data.keys().hasOnly(['vehicleId', 'registrationNumber', 'insuranceValidUntil', 'rcNote', 'updatedAt'])
+        && data.vehicleId == vehicleId
+        && data.registrationNumber is string && data.registrationNumber.size() <= 40
+        && isOptString(data, 'insuranceValidUntil', 20)
+        && isOptString(data, 'rcNote', 500)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRentalDateLock(data, lockId) {
+      return data.keys().hasAll(['vehicleId', 'date', 'bookingId', 'source', 'createdAt'])
+        && data.keys().hasOnly(['vehicleId', 'date', 'bookingId', 'source', 'note', 'createdAt'])
+        && isValidId(data.vehicleId)
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && lockId == data.vehicleId + '_' + data.date
+        && data.bookingId is string && data.bookingId.size() >= 5 && data.bookingId.size() <= 32
+        && data.source in ['booking', 'admin_block']
+        && isOptString(data, 'note', 200)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRentalStatus(status) {
+      return status in [
+        'Booking Request Submitted',
+        'Admin Verification Pending',
+        'Documents Verification',
+        'Payment Pending',
+        'Booking Confirmed',
+        'Vehicle Handed Over',
+        'Vehicle Returned',
+        'Deposit Refund Pending',
+        'Booking Completed',
+        'Booking Rejected',
+        'Booking Cancelled'
+      ];
+    }
+
+    function isValidRentalBookingKeys(data) {
+      return data.keys().hasAll([
+          'bookingId', 'lookupKey', 'vehicleId', 'vehicleName', 'vehicleBrand', 'vehicleModel',
+          'vehicleCategory', 'customerName', 'mobile', 'whatsapp', 'currentAddress', 'riderAge',
+          'startDate', 'startTime', 'returnDate', 'returnTime', 'pickupLocation', 'returnLocation',
+          'billingMode', 'durationDays', 'durationHours', 'documentStatus',
+          'rentalCharges', 'additionalCharges', 'discountAmount', 'securityDeposit',
+          'totalRequired', 'advancePayment', 'remainingAmount',
+          'paymentStatus', 'depositStatus', 'bookingStatus', 'agreedToRentalTerms',
+          'lockedDates', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookingId', 'lookupKey', 'vehicleId', 'vehicleName', 'vehicleBrand', 'vehicleModel',
+          'vehicleCategory', 'customerName', 'mobile', 'whatsapp', 'email', 'currentAddress', 'riderAge',
+          'startDate', 'startTime', 'returnDate', 'returnTime', 'pickupLocation', 'returnLocation',
+          'billingMode', 'durationDays', 'durationHours',
+          'drivingLicenceNumber', 'licenceFrontDocId', 'licenceBackDocId',
+          'additionalIdType', 'additionalIdNumber', 'additionalIdDocId', 'livePhotoDocId',
+          'documentStatus', 'rentalCharges', 'additionalCharges', 'discountAmount', 'offerCode',
+          'securityDeposit', 'totalRequired', 'advancePayment', 'remainingAmount',
+          'paymentStatus', 'depositStatus', 'depositCollectedAmount', 'depositRefundedAmount',
+          'depositRefundNote', 'bookingStatus', 'agreedToRentalTerms', 'adminNotes',
+          'rejectionReason', 'lockedDates', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidRentalBookingDetails(data) {
+      return isValidRentalBookingId(data.bookingId)
+        && isValidLookupKey(data.lookupKey)
+        && isValidId(data.vehicleId)
+        && data.vehicleName is string && data.vehicleName.size() >= 2 && data.vehicleName.size() <= 120
+        && data.vehicleBrand is string && data.vehicleBrand.size() >= 1 && data.vehicleBrand.size() <= 80
+        && data.vehicleModel is string && data.vehicleModel.size() >= 1 && data.vehicleModel.size() <= 80
+        && data.vehicleCategory in ['scooty', 'scooter', 'motorcycle', 'premium_bike', 'other']
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120
+        && data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 15 && data.mobile.matches('^[0-9]{10,15}$')
+        && data.whatsapp is string && data.whatsapp.size() >= 10 && data.whatsapp.size() <= 15 && data.whatsapp.matches('^[0-9]{10,15}$')
+        && isOptString(data, 'email', 160)
+        && data.currentAddress is string && data.currentAddress.size() >= 5 && data.currentAddress.size() <= 400
+        && data.riderAge is number && data.riderAge >= 18 && data.riderAge <= 85;
+    }
+
+    function isValidRentalBookingScheduleAndDocs(data) {
+      return data.startDate is string && data.startDate.size() == 10 && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.startTime is string && data.startTime.size() >= 3 && data.startTime.size() <= 20
+        && data.returnDate is string && data.returnDate.size() == 10 && data.returnDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.returnTime is string && data.returnTime.size() >= 3 && data.returnTime.size() <= 20
+        && data.pickupLocation is string && data.pickupLocation.size() >= 2 && data.pickupLocation.size() <= 250
+        && data.returnLocation is string && data.returnLocation.size() >= 2 && data.returnLocation.size() <= 250
+        && data.billingMode in ['daily', 'hourly']
+        && data.durationDays is number && data.durationDays >= 0 && data.durationDays <= 60
+        && data.durationHours is number && data.durationHours >= 1 && data.durationHours <= 1500
+        && isOptString(data, 'drivingLicenceNumber', 40)
+        && isOptString(data, 'licenceFrontDocId', 128)
+        && isOptString(data, 'licenceBackDocId', 128)
+        && isOptString(data, 'additionalIdType', 60)
+        && isOptString(data, 'additionalIdNumber', 60)
+        && isOptString(data, 'additionalIdDocId', 128)
+        && isOptString(data, 'livePhotoDocId', 128)
+        && data.documentStatus is string && data.documentStatus.size() >= 2 && data.documentStatus.size() <= 120;
+    }
+
+    function isValidRentalBookingFinancials(data) {
+      return data.rentalCharges is number && data.rentalCharges >= 0 && data.rentalCharges <= 10000000
+        && data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 1000000
+        && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 10000000
+        && isOptString(data, 'offerCode', 40)
+        && data.securityDeposit is number && data.securityDeposit >= 0 && data.securityDeposit <= 1000000
+        && data.totalRequired is number && data.totalRequired >= 0 && data.totalRequired <= 12000000
+        && data.advancePayment is number && data.advancePayment >= 0 && data.advancePayment <= data.totalRequired
+        && data.remainingAmount is number && data.remainingAmount >= 0 && data.remainingAmount <= data.totalRequired
+        && data.paymentStatus in ['Payment Verification Pending', 'Payment Verified', 'Payment Rejected']
+        && data.depositStatus in ['Not Collected', 'Collected', 'Refund Pending', 'Refunded', 'Adjusted']
+        && isOptNumber(data, 'depositCollectedAmount', 0, 1000000)
+        && isOptNumber(data, 'depositRefundedAmount', 0, 1000000)
+        && isOptString(data, 'depositRefundNote', 500)
+        && isValidRentalStatus(data.bookingStatus)
+        && data.agreedToRentalTerms == true
+        && isOptString(data, 'adminNotes', 2000)
+        && isOptString(data, 'rejectionReason', 500)
+        && isStringList(data.lockedDates, 62)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRentalBooking(data) {
+      return isValidRentalBookingKeys(data)
+        && isValidRentalBookingDetails(data)
+        && isValidRentalBookingScheduleAndDocs(data)
+        && isValidRentalBookingFinancials(data);
+    }
+
+    function isValidRentalPrivateDocument(data) {
+      return data.keys().hasAll(['bookingId', 'category', 'fileName', 'mimeType', 'sizeBytes', 'createdAt'])
+        && data.keys().hasOnly(['bookingId', 'category', 'fileName', 'mimeType', 'sizeBytes', 'storagePath', 'dataUrl', 'createdAt'])
+        && isValidRentalBookingId(data.bookingId)
+        && data.category in ['driving_licence_front', 'driving_licence_back', 'additional_id_proof', 'customer_live_photo']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 5242880
+        && isOptString(data, 'storagePath', 300)
+        && isOptString(data, 'dataUrl', 700000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRentalLookupCore(data) {
+      return data.keys().hasAll([
+          'bookingId', 'customerDisplayName', 'vehicleName', 'vehicleCategory',
+          'startDate', 'startTime', 'returnDate', 'returnTime',
+          'pickupLocation', 'returnLocation', 'durationDays', 'durationHours',
+          'rentalCharges', 'additionalCharges', 'discountAmount', 'securityDeposit',
+          'totalRequired', 'advancePayment', 'remainingAmount',
+          'paymentStatus', 'depositStatus', 'bookingStatus', 'timeline',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookingId', 'customerDisplayName', 'vehicleName', 'vehicleCategory',
+          'startDate', 'startTime', 'returnDate', 'returnTime',
+          'pickupLocation', 'returnLocation', 'durationDays', 'durationHours',
+          'rentalCharges', 'additionalCharges', 'discountAmount', 'securityDeposit',
+          'totalRequired', 'advancePayment', 'remainingAmount',
+          'paymentStatus', 'depositStatus', 'bookingStatus', 'rejectionReason',
+          'timeline', 'createdAt', 'updatedAt'
+        ])
+        && isValidRentalBookingId(data.bookingId)
+        && data.customerDisplayName is string && data.customerDisplayName.size() >= 2 && data.customerDisplayName.size() <= 120
+        && data.vehicleName is string && data.vehicleName.size() >= 2 && data.vehicleName.size() <= 120
+        && data.vehicleCategory in ['scooty', 'scooter', 'motorcycle', 'premium_bike', 'other']
+        && data.startDate is string && data.startDate.size() == 10 && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.startTime is string && data.startTime.size() >= 3 && data.startTime.size() <= 20
+        && data.returnDate is string && data.returnDate.size() == 10 && data.returnDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.returnTime is string && data.returnTime.size() >= 3 && data.returnTime.size() <= 20
+        && data.pickupLocation is string && data.pickupLocation.size() >= 2 && data.pickupLocation.size() <= 250
+        && data.returnLocation is string && data.returnLocation.size() >= 2 && data.returnLocation.size() <= 250;
+    }
+
+    function isValidRentalLookupFinancials(data) {
+      return data.durationDays is number && data.durationDays >= 0 && data.durationDays <= 60
+        && data.durationHours is number && data.durationHours >= 1 && data.durationHours <= 1500
+        && data.rentalCharges is number && data.rentalCharges >= 0 && data.rentalCharges <= 10000000
+        && data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 1000000
+        && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 10000000
+        && data.securityDeposit is number && data.securityDeposit >= 0 && data.securityDeposit <= 1000000
+        && data.totalRequired is number && data.totalRequired >= 0 && data.totalRequired <= 12000000
+        && data.advancePayment is number && data.advancePayment >= 0 && data.advancePayment <= data.totalRequired
+        && data.remainingAmount is number && data.remainingAmount >= 0 && data.remainingAmount <= data.totalRequired
+        && data.paymentStatus in ['Payment Verification Pending', 'Payment Verified', 'Payment Rejected']
+        && data.depositStatus in ['Not Collected', 'Collected', 'Refund Pending', 'Refunded', 'Adjusted']
+        && isValidRentalStatus(data.bookingStatus)
+        && isOptString(data, 'rejectionReason', 500)
+        && data.timeline is list && data.timeline.size() >= 1 && data.timeline.size() <= 20 && data.timeline[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRentalBookingLookup(data) {
+      return isValidRentalLookupCore(data) && isValidRentalLookupFinancials(data);
+    }
+
+    // -------------------------------------------------------------------------
+    // Room Booking Modular Validators (Split to stay well below AST depth limit)
+    // -------------------------------------------------------------------------
+    function isValidRoomCategory(cat) {
+      return cat in ['single_room', 'double_bed_room', 'family_room', 'deluxe_room', 'ac_room', 'non_ac_room'];
+    }
+
+    function isValidRoomStatus(status) {
+      return status in [
+        'Booking Submitted',
+        'Payment Verification Pending',
+        'Payment Verified',
+        'Booking Confirmed',
+        'Checked In',
+        'Checked Out',
+        'Booking Rejected',
+        'Booking Cancelled'
+      ];
+    }
+
+    function isValidRoomFacilities(fac) {
+      return fac is map
+        && fac.keys().hasAll([
+          'ac', 'attachedBathroom', 'wifi', 'hotWater', 'balcony',
+          'parking', 'powerBackup', 'riverView', 'tv', 'extraMattress'
+        ])
+        && fac.keys().hasOnly([
+          'ac', 'attachedBathroom', 'wifi', 'hotWater', 'balcony',
+          'parking', 'powerBackup', 'riverView', 'tv', 'extraMattress'
+        ])
+        && fac.ac is bool && fac.attachedBathroom is bool && fac.wifi is bool
+        && fac.hotWater is bool && fac.balcony is bool && fac.parking is bool
+        && fac.powerBackup is bool && fac.riverView is bool && fac.tv is bool
+        && fac.extraMattress is bool;
+    }
+
+    function isValidRoomKeys(data) {
+      return data.keys().hasAll([
+          'slug', 'name', 'category', 'description', 'bedDetails',
+          'pricePerNight', 'additionalCharges', 'totalRooms', 'maxGuestsPerRoom',
+          'checkInTime', 'checkOutTime', 'location', 'facilities',
+          'availabilityStatus', 'active', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slug', 'name', 'category', 'images', 'description', 'bedDetails',
+          'pricePerNight', 'additionalCharges', 'totalRooms', 'maxGuestsPerRoom',
+          'checkInTime', 'checkOutTime', 'location', 'facilities', 'roomRules',
+          'availabilityStatus', 'active', 'sortOrder', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidRoomDetails(data) {
+      return data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && isValidRoomCategory(data.category)
+        && (!('images' in data) || isStringList(data.images, 10))
+        && data.description is string && data.description.size() <= 3000
+        && data.bedDetails is string && data.bedDetails.size() >= 2 && data.bedDetails.size() <= 160
+        && data.pricePerNight is number && data.pricePerNight >= 0 && data.pricePerNight <= 500000
+        && data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 100000
+        && data.totalRooms is number && data.totalRooms >= 1 && data.totalRooms <= 100
+        && data.maxGuestsPerRoom is number && data.maxGuestsPerRoom >= 1 && data.maxGuestsPerRoom <= 20;
+    }
+
+    function isValidRoomMeta(data) {
+      return data.checkInTime is string && data.checkInTime.size() >= 2 && data.checkInTime.size() <= 40
+        && data.checkOutTime is string && data.checkOutTime.size() >= 2 && data.checkOutTime.size() <= 40
+        && data.location is string && data.location.size() >= 2 && data.location.size() <= 250
+        && isValidRoomFacilities(data.facilities)
+        && isOptString(data, 'roomRules', 4000)
+        && data.availabilityStatus in ['available', 'unavailable', 'maintenance']
+        && data.active is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 999
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoom(data) {
+      return isValidRoomKeys(data) && isValidRoomDetails(data) && isValidRoomMeta(data);
+    }
+
+    function isValidRoomDateAllocation(data, allocId) {
+      return data.keys().hasAll(['roomId', 'date', 'unitNumber', 'bookingId', 'source', 'createdAt'])
+        && data.keys().hasOnly(['roomId', 'date', 'unitNumber', 'bookingId', 'source', 'note', 'createdAt'])
+        && isValidId(data.roomId)
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.unitNumber is number && data.unitNumber >= 0 && data.unitNumber <= 100
+        && data.bookingId is string && data.bookingId.size() >= 5 && data.bookingId.size() <= 32
+        && data.source in ['booking', 'admin_block']
+        && (
+          (data.source == 'admin_block' && data.unitNumber == 0 && allocId == data.roomId + '_' + data.date + '_ADMIN_BLOCK')
+          || (data.source == 'booking' && data.unitNumber >= 1 && allocId == data.roomId + '_' + data.date + '_u' + string(data.unitNumber))
+        )
+        && isOptString(data, 'note', 200)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRoomBookingKeys(data) {
+      return data.keys().hasAll([
+          'bookingId', 'lookupKey', 'roomId', 'roomName', 'roomCategory',
+          'customerName', 'mobile', 'checkInDate', 'checkOutDate',
+          'nights', 'guests', 'roomsBooked', 'pricePerNight',
+          'roomCharges', 'additionalCharges', 'discountAmount', 'totalAmount',
+          'advancePayment', 'remainingAmount', 'payableNowAmount', 'paymentOption',
+          'paymentStatus', 'bookingStatus', 'allocatedSlotIds', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookingId', 'lookupKey', 'roomId', 'roomName', 'roomCategory',
+          'customerName', 'mobile', 'checkInDate', 'checkOutDate',
+          'nights', 'guests', 'roomsBooked', 'specialRequest', 'pricePerNight',
+          'roomCharges', 'additionalCharges', 'discountAmount', 'offerCode', 'totalAmount',
+          'advancePayment', 'remainingAmount', 'payableNowAmount', 'paymentOption',
+          'paymentStatus', 'bookingStatus', 'allocatedSlotIds', 'adminNotes',
+          'rejectionReason', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidRoomBookingDetails(data) {
+      return isValidRoomBookingId(data.bookingId)
+        && isValidLookupKey(data.lookupKey)
+        && isValidId(data.roomId)
+        && data.roomName is string && data.roomName.size() >= 2 && data.roomName.size() <= 120
+        && isValidRoomCategory(data.roomCategory)
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120
+        && data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 15 && data.mobile.matches('^[0-9]{10,15}$')
+        && data.checkInDate is string && data.checkInDate.size() == 10 && data.checkInDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.checkOutDate is string && data.checkOutDate.size() == 10 && data.checkOutDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.checkOutDate > data.checkInDate
+        && data.nights is number && data.nights >= 1 && data.nights <= 60
+        && data.guests is number && data.guests >= 1 && data.guests <= 100
+        && data.roomsBooked is number && data.roomsBooked >= 1 && data.roomsBooked <= 50
+        && isOptString(data, 'specialRequest', 1000)
+        && isOptString(data, 'offerCode', 30);
+    }
+
+    function isValidRoomBookingFinancials(data) {
+      return data.pricePerNight is number && data.pricePerNight >= 0 && data.pricePerNight <= 500000
+        && data.roomCharges is number && data.roomCharges >= 0 && data.roomCharges <= 10000000
+        && data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 1000000
+        && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 10000000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 12000000
+        && data.advancePayment is number && data.advancePayment >= 0 && data.advancePayment <= data.totalAmount
+        && data.remainingAmount is number && data.remainingAmount >= 0 && data.remainingAmount <= data.totalAmount
+        && data.payableNowAmount is number && data.payableNowAmount >= 0 && data.payableNowAmount <= data.totalAmount
+        && data.paymentOption in ['full', 'advance']
+        && data.paymentStatus in ['Payment Verification Pending', 'Payment Verified', 'Payment Rejected']
+        && isValidRoomStatus(data.bookingStatus)
+        && isStringList(data.allocatedSlotIds, 180)
+        && isOptString(data, 'adminNotes', 1000)
+        && isOptString(data, 'rejectionReason', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomBooking(data) {
+      return isValidRoomBookingKeys(data) && isValidRoomBookingDetails(data) && isValidRoomBookingFinancials(data);
+    }
+
+    function isValidRoomLookupCore(data) {
+      return data.keys().hasAll([
+          'bookingId', 'customerDisplayName', 'roomName', 'roomCategory',
+          'checkInDate', 'checkOutDate', 'nights', 'guests', 'roomsBooked',
+          'roomCharges', 'additionalCharges', 'discountAmount', 'totalAmount',
+          'advancePayment', 'remainingAmount', 'payableNowAmount',
+          'paymentStatus', 'bookingStatus', 'timeline', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookingId', 'customerDisplayName', 'roomName', 'roomCategory',
+          'checkInDate', 'checkOutDate', 'nights', 'guests', 'roomsBooked',
+          'roomCharges', 'additionalCharges', 'discountAmount', 'totalAmount',
+          'advancePayment', 'remainingAmount', 'payableNowAmount',
+          'paymentStatus', 'bookingStatus', 'rejectionReason', 'timeline',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidRoomBookingId(data.bookingId)
+        && data.customerDisplayName is string && data.customerDisplayName.size() >= 2 && data.customerDisplayName.size() <= 120
+        && data.roomName is string && data.roomName.size() >= 2 && data.roomName.size() <= 120
+        && isValidRoomCategory(data.roomCategory)
+        && data.checkInDate is string && data.checkInDate.size() == 10 && data.checkInDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.checkOutDate is string && data.checkOutDate.size() == 10 && data.checkOutDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.nights is number && data.nights >= 1 && data.nights <= 60
+        && data.guests is number && data.guests >= 1 && data.guests <= 100
+        && data.roomsBooked is number && data.roomsBooked >= 1 && data.roomsBooked <= 50;
+    }
+
+    function isValidRoomLookupFinancials(data) {
+      return data.roomCharges is number && data.roomCharges >= 0 && data.roomCharges <= 10000000
+        && data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 1000000
+        && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 10000000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 12000000
+        && data.advancePayment is number && data.advancePayment >= 0 && data.advancePayment <= data.totalAmount
+        && data.remainingAmount is number && data.remainingAmount >= 0 && data.remainingAmount <= data.totalAmount
+        && data.payableNowAmount is number && data.payableNowAmount >= 0 && data.payableNowAmount <= data.totalAmount
+        && data.paymentStatus in ['Payment Verification Pending', 'Payment Verified', 'Payment Rejected']
+        && isValidRoomStatus(data.bookingStatus)
+        && isOptString(data, 'rejectionReason', 500)
+        && data.timeline is list && data.timeline.size() >= 1 && data.timeline.size() <= 20 && data.timeline[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomBookingLookup(data) {
+      return isValidRoomLookupCore(data) && isValidRoomLookupFinancials(data);
     }
 
     // =========================================================================
@@ -602,8 +1060,226 @@ service cloud.firestore {
             && incoming().newStatus in ['Booking Submitted', 'Payment Verification Pending']
             && existsAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId))
           )
+          || (
+            incoming().actionType == 'rental_booking_submitted'
+            && incoming().actorEmail == 'customer'
+            && incoming().newStatus == 'Booking Request Submitted'
+            && existsAfter(/databases/$(database)/documents/rental_bookings/$(incoming().bookingId))
+          )
+          || (
+            incoming().actionType == 'room_booking_submitted'
+            && incoming().actorEmail == 'customer'
+            && incoming().newStatus in ['Booking Submitted', 'Payment Verification Pending']
+            && existsAfter(/databases/$(database)/documents/room_bookings/$(incoming().bookingId))
+          )
         );
       allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 4. DEDICATED BIKE & SCOOTY RENTAL SYSTEM COLLECTIONS
+    // =========================================================================
+
+    // Public Bike & Scooty Catalog (Never contains private registration numbers)
+    match /rental_vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(vehicleId) && isValidRentalVehicle(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(vehicleId) && isValidRentalVehicle(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(vehicleId);
+    }
+
+    // Private Admin-Only Vehicle Registration & RC Vault
+    match /rental_vehicle_private/{vehicleId} {
+      allow get: if isAdmin() && isValidId(vehicleId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(vehicleId)
+        && isValidRentalVehiclePrivate(incoming(), vehicleId)
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(vehicleId)
+        && isValidRentalVehiclePrivate(incoming(), vehicleId)
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(vehicleId);
+    }
+
+    // PII-Free Atomic Date Locks ({vehicleId}_{YYYY-MM-DD}) preventing overlapping bookings
+    match /rental_date_locks/{lockId} {
+      allow get: if isValidId(lockId);
+      allow list: if true;
+      allow create: if isValidId(lockId)
+        && isValidRentalDateLock(incoming(), lockId)
+        && incoming().createdAt == request.time
+        && (
+          (isAdmin() && incoming().source == 'admin_block')
+          || (
+            incoming().source == 'booking'
+            && isValidRentalBookingId(incoming().bookingId)
+            && existsAfter(/databases/$(database)/documents/rental_bookings/$(incoming().bookingId))
+          )
+        );
+      allow update: if isAdmin() && isValidId(lockId)
+        && isValidRentalDateLock(incoming(), lockId)
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(lockId);
+    }
+
+    // Private Bike Rental Booking Requests (Admin Read Only; Never Auto-Confirmed)
+    match /rental_bookings/{bookingId} {
+      allow get: if isAdmin() && isValidRentalBookingId(bookingId);
+      allow list: if isAdmin();
+      allow create: if isValidRentalBookingId(bookingId)
+        && isValidRentalBooking(incoming())
+        && incoming().bookingId == bookingId
+        && incoming().bookingStatus == 'Booking Request Submitted'
+        && incoming().paymentStatus == 'Payment Verification Pending'
+        && incoming().depositStatus == 'Not Collected'
+        && incoming().agreedToRentalTerms == true
+        && (!('adminNotes' in incoming()) || incoming().adminNotes == '')
+        && (!('rejectionReason' in incoming()) || incoming().rejectionReason == '')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/rental_booking_lookups/$(incoming().lookupKey));
+      allow update: if isAdmin()
+        && isValidRentalBookingId(bookingId)
+        && isValidRentalBooking(incoming())
+        && incoming().bookingId == existing().bookingId
+        && incoming().lookupKey == existing().lookupKey
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bookingStatus', 'paymentStatus', 'depositStatus',
+          'depositCollectedAmount', 'depositRefundedAmount', 'depositRefundNote',
+          'adminNotes', 'rejectionReason', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Restricted Driving Licence Front/Back, Additional ID & Live Photo Vault (Admin Read Only)
+    match /rental_private_documents/{docId} {
+      allow get: if isAdmin() && isValidId(docId);
+      allow list: if isAdmin();
+      allow create: if isValidId(docId)
+        && isValidRentalPrivateDocument(incoming())
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/rental_bookings/$(incoming().bookingId));
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // SHA-256 Keyed PII-Minimized Bike Rental Tracker (Get Only, No List)
+    match /rental_booking_lookups/{lookupKey} {
+      allow get: if isValidLookupKey(lookupKey);
+      allow list: if false;
+      allow create: if isValidLookupKey(lookupKey)
+        && isValidRentalBookingLookup(incoming())
+        && incoming().bookingStatus == 'Booking Request Submitted'
+        && incoming().paymentStatus == 'Payment Verification Pending'
+        && incoming().depositStatus == 'Not Collected'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/rental_bookings/$(incoming().bookingId));
+      allow update: if isAdmin()
+        && isValidLookupKey(lookupKey)
+        && isValidRentalBookingLookup(incoming())
+        && incoming().bookingId == existing().bookingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bookingStatus', 'paymentStatus', 'depositStatus', 'rejectionReason', 'timeline', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 5. DEDICATED ROOM BOOKING SYSTEM COLLECTIONS
+    // =========================================================================
+
+    // Public Rishikesh Room Listings (Admin Managed)
+    match /rooms/{roomId} {
+      allow get: if isValidId(roomId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(roomId) && isValidRoom(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(roomId) && isValidRoom(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(roomId);
+    }
+
+    // PII-Free Atomic Room Night Unit Slots & Manual Admin Date Blocks
+    match /room_date_allocations/{allocId} {
+      allow get: if isValidId(allocId);
+      allow list: if true;
+      allow create: if isValidId(allocId)
+        && isValidRoomDateAllocation(incoming(), allocId)
+        && incoming().createdAt == request.time
+        && (
+          (isAdmin() && incoming().source == 'admin_block')
+          || (
+            incoming().source == 'booking'
+            && isValidRoomBookingId(incoming().bookingId)
+            && existsAfter(/databases/$(database)/documents/room_bookings/$(incoming().bookingId))
+          )
+        );
+      allow update: if isAdmin() && isValidId(allocId)
+        && isValidRoomDateAllocation(incoming(), allocId)
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(allocId);
+    }
+
+    // Private Room Booking Requests (Admin Read Only; Never Auto-Confirmed)
+    match /room_bookings/{bookingId} {
+      allow get: if isAdmin() && isValidRoomBookingId(bookingId);
+      allow list: if isAdmin();
+      allow create: if isValidRoomBookingId(bookingId)
+        && isValidRoomBooking(incoming())
+        && incoming().bookingId == bookingId
+        && incoming().paymentStatus == 'Payment Verification Pending'
+        && incoming().bookingStatus in ['Booking Submitted', 'Payment Verification Pending']
+        && (!('adminNotes' in incoming()) || incoming().adminNotes == '')
+        && (!('rejectionReason' in incoming()) || incoming().rejectionReason == '')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/room_booking_lookups/$(incoming().lookupKey));
+      allow update: if isAdmin()
+        && isValidRoomBookingId(bookingId)
+        && isValidRoomBooking(incoming())
+        && incoming().bookingId == existing().bookingId
+        && incoming().lookupKey == existing().lookupKey
+        && incoming().roomId == existing().roomId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bookingStatus', 'paymentStatus', 'adminNotes', 'rejectionReason',
+          'allocatedSlotIds', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // SHA-256 Keyed PII-Minimized Room Booking Tracker (Get Only, No List)
+    match /room_booking_lookups/{lookupKey} {
+      allow get: if isValidLookupKey(lookupKey);
+      allow list: if false;
+      allow create: if isValidLookupKey(lookupKey)
+        && isValidRoomBookingLookup(incoming())
+        && incoming().paymentStatus == 'Payment Verification Pending'
+        && incoming().bookingStatus in ['Booking Submitted', 'Payment Verification Pending']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/room_bookings/$(incoming().bookingId));
+      allow update: if isAdmin()
+        && isValidLookupKey(lookupKey)
+        && isValidRoomBookingLookup(incoming())
+        && incoming().bookingId == existing().bookingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bookingStatus', 'paymentStatus', 'rejectionReason', 'timeline', 'updatedAt'
+        ]);
+      allow delete: if false;
     }
   }
 }

@@ -3,6 +3,9 @@ import { motion } from 'motion/react';
 import {
   ArrowRight,
   Award,
+  BedDouble,
+  Bike,
+  Check,
   CheckCircle2,
   Compass,
   HeartHandshake,
@@ -18,19 +21,33 @@ import {
   Sparkles,
   Tag,
   UserCheck,
+  Users,
   Waves,
 } from 'lucide-react';
 import {
+  ASSET_IMAGES,
   DEFAULT_BANNERS,
   DEFAULT_GALLERY_ITEMS,
+  DEFAULT_RENTAL_VEHICLES_TEMPLATES,
+  DEFAULT_ROOMS_TEMPLATES,
   DEFAULT_SERVICES_STRUCTURE,
   DEFAULT_SETTINGS,
 } from './lib/defaults';
 import { fetchPublicSiteData } from './lib/firestoreService';
+import { fetchPublicBikeRentalData } from './lib/bikeRentalService';
+import {
+  fetchPublicRoomData,
+  getEnabledFacilityLabels,
+  ROOM_CATEGORY_LABELS,
+} from './lib/roomService';
 import type {
   GalleryPhoto,
   HeroBanner,
   Offer,
+  RentalDateLock,
+  RentalVehicle,
+  RoomDateAllocation,
+  RoomItem,
   ServiceItem,
   ServicePackage,
   WebsiteSettings,
@@ -51,13 +68,19 @@ import {
   ServiceDetailModal,
 } from './components/ServiceCatalog';
 import { BookingModal } from './components/BookingModal';
+import { ExplorePage } from './components/ExplorePage';
 import { TrackBookingPage } from './components/TrackBookingPage';
 import { ContactAndAboutPage, GallerySection } from './components/GalleryAndPages';
+import { BikeRentalPage } from './components/bikeRental/BikeRentalPage';
+import { RoomBookingPage } from './components/rooms/RoomBookingPage';
 import { AdminPortal } from './components/admin/AdminPortal';
 import { useToast } from './components/Toast';
 
 const VALID_ROUTES: ActiveRoute[] = [
   'home',
+  'explore',
+  'rooms',
+  'bike-rental',
   'activities',
   'chardham',
   'travel',
@@ -121,6 +144,13 @@ export default function App() {
   const [offers, setOffers] = useState<Offer[]>([]);
   const [gallery, setGallery] = useState<GalleryPhoto[]>(DEFAULT_GALLERY_ITEMS);
   const [hasDbServices, setHasDbServices] = useState(false);
+  const [rentalVehicles, setRentalVehicles] = useState<RentalVehicle[]>(
+    DEFAULT_RENTAL_VEHICLES_TEMPLATES
+  );
+  const [rentalDateLocks, setRentalDateLocks] = useState<RentalDateLock[]>([]);
+  const [rooms, setRooms] = useState<RoomItem[]>(DEFAULT_ROOMS_TEMPLATES);
+  const [roomAllocations, setRoomAllocations] = useState<RoomDateAllocation[]>([]);
+  const [selectedRoomFromHome, setSelectedRoomFromHome] = useState<string | null>(null);
 
   const [inspectingService, setInspectingService] = useState<ServiceItem | null>(null);
   const [bookingContext, setBookingContext] = useState<{
@@ -133,9 +163,33 @@ export default function App() {
     mobile: '',
   });
 
+  const refreshRentalData = useCallback(async () => {
+    try {
+      const rentalData = await fetchPublicBikeRentalData();
+      setRentalVehicles(rentalData.vehicles);
+      setRentalDateLocks(rentalData.dateLocks);
+    } catch (err) {
+      console.error('Failed to load bike rental data:', err);
+    }
+  }, []);
+
+  const refreshRoomData = useCallback(async () => {
+    try {
+      const roomData = await fetchPublicRoomData();
+      setRooms(roomData.rooms);
+      setRoomAllocations(roomData.allocations);
+    } catch (err) {
+      console.error('Failed to load room booking data:', err);
+    }
+  }, []);
+
   const refreshSiteData = useCallback(async () => {
     try {
-      const data = await fetchPublicSiteData();
+      const [data, rentalData, roomData] = await Promise.all([
+        fetchPublicSiteData(),
+        fetchPublicBikeRentalData(),
+        fetchPublicRoomData(),
+      ]);
       setSettings(data.settings);
       setBanners(data.banners);
       setServices(data.services);
@@ -143,6 +197,10 @@ export default function App() {
       setOffers(data.offers);
       setGallery(data.gallery);
       setHasDbServices(data.hasDbServices);
+      setRentalVehicles(rentalData.vehicles);
+      setRentalDateLocks(rentalData.dateLocks);
+      setRooms(roomData.rooms);
+      setRoomAllocations(roomData.allocations);
     } catch (err) {
       console.error('Failed to load live site data from Firestore:', err);
     } finally {
@@ -241,6 +299,8 @@ export default function App() {
         gallery={gallery}
         hasDbServices={hasDbServices}
         onRefreshSite={refreshSiteData}
+        onRefreshRentals={refreshRentalData}
+        onRefreshRooms={refreshRoomData}
         onExitAdmin={() => navigate('home')}
       />
     );
@@ -315,21 +375,21 @@ export default function App() {
                   <div className="lg:col-span-5 grid grid-cols-2 gap-3">
                     {[
                       {
-                        label: 'Adventures',
-                        sub: `${adventureServices.length} experiences`,
-                        route: 'activities' as ActiveRoute,
-                        icon: Waves,
+                        label: 'Room Booking',
+                        sub: `${rooms.filter((r) => r.active).length} Rishikesh stays`,
+                        route: 'rooms' as ActiveRoute,
+                        icon: BedDouble,
                       },
                       {
-                        label: 'Chardham & Yatra',
-                        sub: `${spiritualServices.length} journeys`,
-                        route: 'chardham' as ActiveRoute,
-                        icon: Sparkles,
+                        label: 'Bike & Scooty',
+                        sub: `${rentalVehicles.filter((v) => v.active).length} self-drive rides`,
+                        route: 'bike-rental' as ActiveRoute,
+                        icon: Bike,
                       },
                       {
-                        label: 'Tickets & Travel',
-                        sub: `${transportServices.length} services`,
-                        route: 'travel' as ActiveRoute,
+                        label: 'Explore All',
+                        sub: '10 trips & tickets',
+                        route: 'explore' as ActiveRoute,
                         icon: Compass,
                       },
                       {
@@ -359,6 +419,132 @@ export default function App() {
                     })}
                   </div>
                 </div>
+              </div>
+
+              {/* Dedicated Standalone Bike & Scooty Rental Division Callout */}
+              <div className="mt-5 rounded-3xl bg-gradient-to-r from-[#0B2545] via-[#134074] to-[#0B2545] text-white p-5 sm:p-7 border border-[#F5B700]/30 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                  <div className="w-12 h-12 rounded-2xl bg-[#F5B700] text-[#0B2545] flex items-center justify-center shrink-0">
+                    <Bike className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#F5B700]">
+                      Dedicated Self-Drive Division
+                    </p>
+                    <h3 className="font-display text-lg sm:text-xl font-bold text-white">
+                      Explore Rishikesh On Your Own Ride — Bike &amp; Scooty Rental
+                    </h3>
+                    <p className="text-xs sm:text-sm text-slate-200 mt-0.5">
+                      Activa 6G, NTorq, Royal Enfield Classic 350 &amp; Himalayan • Instant rental + deposit calculator, Hindi WhatsApp booking &amp; Rental Agreement PDF.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('bike-rental')}
+                  className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#F5B700] text-[#0B2545] text-sm font-extrabold hover:bg-[#ffca2c] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Open Bike Rental
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </section>
+
+            {/* 2B. DEDICATED HOME PAGE ROOM BOOKING SECTION */}
+            <section className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#D99B16] inline-flex items-center gap-1.5">
+                    <BedDouble className="w-4 h-4" />
+                    Comfortable Stays Near Laxman Jhula
+                  </p>
+                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0B2545] mt-1">
+                    Room Booking in Rishikesh
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                    Clean AC, Non-AC, Deluxe &amp; Family rooms with real date-wise availability and instant booking.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedRoomFromHome(null);
+                    navigate('rooms');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0B2545] text-white text-xs sm:text-sm font-bold hover:bg-[#134074] cursor-pointer self-start sm:self-auto"
+                >
+                  Explore All Rooms <ArrowRight className="w-4 h-4 text-[#F5B700]" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                {rooms
+                  .filter((r) => r.active)
+                  .slice(0, 4)
+                  .map((room) => {
+                    const facilities = getEnabledFacilityLabels(room.facilities);
+                    return (
+                      <article
+                        key={room.id}
+                        className="bg-white rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-lg transition-all overflow-hidden flex flex-col"
+                      >
+                        <div className="relative aspect-[4/3] bg-slate-100 overflow-hidden">
+                          <img
+                            src={room.images[0] || ASSET_IMAGES.roomsHero}
+                            alt={room.name}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                          <span className="absolute top-3 left-3 px-2.5 py-1 rounded-xl bg-[#0B2545]/90 text-white text-[10px] font-bold">
+                            {ROOM_CATEGORY_LABELS[room.category]}
+                          </span>
+                        </div>
+                        <div className="p-4 flex-1 flex flex-col">
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="font-display font-extrabold text-sm sm:text-base text-[#0B2545] leading-snug">
+                              {room.name}
+                            </h3>
+                            <div className="text-right shrink-0">
+                              <span className="block font-display font-extrabold text-base text-[#0B2545]">
+                                {formatINR(room.pricePerNight)}
+                              </span>
+                              <span className="text-[10px] text-slate-500">/night</span>
+                            </div>
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-1.5 inline-flex items-center gap-1">
+                            <Users className="w-3.5 h-3.5 text-[#D99B16]" />
+                            Up to {room.maxGuestsPerRoom} guests • {room.bedDetails}
+                          </p>
+                          {facilities.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-2.5">
+                              {facilities.slice(0, 3).map((f) => (
+                                <span
+                                  key={f.key}
+                                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-[#F4F8FC] text-[10px] font-bold text-[#0B2545]"
+                                >
+                                  <Check className="w-2.5 h-2.5 text-emerald-600" />
+                                  {f.shortLabel}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedRoomFromHome(room.id);
+                              navigate('rooms');
+                            }}
+                            className="mt-auto pt-4 w-full"
+                          >
+                            <span className="w-full py-2.5 rounded-xl bg-[#F5B700] hover:bg-[#e5aa00] text-[#0B2545] font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer">
+                              View &amp; Book Room
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </span>
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
               </div>
             </section>
 
@@ -858,6 +1044,46 @@ export default function App() {
           </motion.div>
         )}
 
+        {route === 'explore' && (
+          <ExplorePage
+            services={services}
+            packages={packages}
+            onBookService={(svc) => openBooking(svc, null)}
+            onOpenBikeRental={() => navigate('bike-rental')}
+            onOpenRooms={() => {
+              setSelectedRoomFromHome(null);
+              navigate('rooms');
+            }}
+          />
+        )}
+
+        {route === 'rooms' && (
+          <RoomBookingPage
+            rooms={rooms}
+            allocations={roomAllocations}
+            offers={offers}
+            settings={settings}
+            initialSelectedRoomId={selectedRoomFromHome}
+            onRefreshRooms={refreshRoomData}
+            onGoToTrack={(id) => {
+              if (id) {
+                setTrackPrefill({ bookingId: id, mobile: '' });
+              }
+              navigate('track');
+            }}
+          />
+        )}
+
+        {route === 'bike-rental' && (
+          <BikeRentalPage
+            vehicles={rentalVehicles}
+            dateLocks={rentalDateLocks}
+            offers={offers}
+            settings={settings}
+            onRefreshRentals={refreshRentalData}
+          />
+        )}
+
         {route === 'activities' && (
           <ServiceCatalog
             services={services}
@@ -897,6 +1123,8 @@ export default function App() {
           <TrackBookingPage
             settings={settings}
             services={services}
+            rentalVehicles={rentalVehicles}
+            rooms={rooms}
             prefillBookingId={trackPrefill.bookingId}
             prefillMobile={trackPrefill.mobile}
           />
@@ -924,7 +1152,7 @@ export default function App() {
         />
       )}
 
-      {/* Guided 5-Stage Booking Modal */}
+      {/* Fast Mobile-App-Like Booking Modal */}
       {bookingContext && (
         <BookingModal
           services={services}
@@ -935,6 +1163,7 @@ export default function App() {
           initialPackage={bookingContext.pkg}
           onClose={() => setBookingContext(null)}
           onTrackBooking={handleTrackRedirect}
+          onGoToBikeRental={() => navigate('bike-rental')}
         />
       )}
     </div>

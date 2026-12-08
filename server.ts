@@ -264,13 +264,625 @@ async function startServer() {
     }
   });
 
-  // Rate-limited lookup key hashing for "Track My Booking"
+  // Rate-limited lookup key hashing for "Track My Booking" (supports RSSC-* travel, RSBR-* bike rental, and RSRM-* room booking IDs)
   app.post('/api/lookup/hash', lookupRateLimit, (req, res) => {
     const bookingId = isSafeString(req.body?.bookingId, 32) ? req.body.bookingId.trim().toUpperCase() : '';
     const mobile = normalizeMobile(req.body?.mobile);
 
-    if (!/^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$/.test(bookingId)) {
-      res.status(400).json({ error: 'Invalid Booking ID format. Example: RSSC-2026-AB12CD' });
+    if (!/^(RSSC|RSBR|RSRM)-[0-9]{4}-[A-Z0-9]{5,10}$/.test(bookingId)) {
+      res.status(400).json({ error: 'Invalid Booking ID format. Example: RSSC-2026-AB12CD, RSBR-2026-AB12CD, or RSRM-2026-AB12CD' });
+      return;
+    }
+    if (!/^[0-9]{10,15}$/.test(mobile)) {
+      res.status(400).json({ error: 'Please enter the 10-digit registered mobile number.' });
+      return;
+    }
+
+    const lookupKey = computeLookupKey(bookingId, mobile);
+    res.json({ bookingId, lookupKey });
+  });
+
+  // ===========================================================================
+  // DEDICATED BIKE & SCOOTY RENTAL SERVER APIs (Availability + Pricing + IDs)
+  // ===========================================================================
+  const rentalIdempotencyCache = new Map<string, { bookingId: string; expiresAt: number }>();
+  const rentalSlotHolds = new Map<string, { bookingId: string; idempotencyKey: string; expiresAt: number }>();
+
+  const rentalCleanup = setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of rentalIdempotencyCache.entries()) {
+      if (entry.expiresAt <= now) rentalIdempotencyCache.delete(key);
+    }
+    for (const [key, entry] of rentalSlotHolds.entries()) {
+      if (entry.expiresAt <= now) rentalSlotHolds.delete(key);
+    }
+  }, 5 * 60 * 1000);
+  rentalCleanup.unref();
+
+  function generateRentalBookingId(): string {
+    const year = new Date().getFullYear();
+    const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    let suffix = '';
+    for (let i = 0; i < 6; i++) {
+      suffix += alphabet[crypto.randomInt(0, alphabet.length)];
+    }
+    return `RSBR-${year}-${suffix}`;
+  }
+
+  function enumerateDateRange(startDate: string, returnDate: string): string[] {
+    const dates: string[] = [];
+    const cursor = new Date(`${startDate}T00:00:00Z`);
+    const end = new Date(`${returnDate}T00:00:00Z`);
+    if (Number.isNaN(cursor.getTime()) || Number.isNaN(end.getTime()) || end < cursor) {
+      return dates;
+    }
+    let guard = 0;
+    while (cursor <= end && guard < 62) {
+      dates.push(cursor.toISOString().slice(0, 10));
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+      guard += 1;
+    }
+    return dates;
+  }
+
+  app.post('/api/bike-rental/prepare', bookingRateLimit, async (req, res) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== 'object') {
+        res.status(400).json({ error: 'Invalid bike rental request payload.' });
+        return;
+      }
+
+      const vehicleId = isSafeString(body.vehicleId, 128) && /^[a-zA-Z0-9_\-]+$/.test(body.vehicleId) ? body.vehicleId : '';
+      const customerName = isSafeString(body.customerName, 120) ? body.customerName.trim() : '';
+      const mobile = normalizeMobile(body.mobile);
+      const whatsapp = normalizeMobile(body.whatsapp || body.mobile);
+      const currentAddress = isSafeString(body.currentAddress, 400) ? body.currentAddress.trim() : '';
+      const riderAge = typeof body.riderAge === 'number' && Number.isInteger(body.riderAge) ? body.riderAge : 0;
+      const minAge = typeof body.minAge === 'number' && Number.isInteger(body.minAge) ? Math.max(18, body.minAge) : 18;
+      const startDate = isSafeString(body.startDate, 10) ? body.startDate.trim() : '';
+      const startTime = isSafeString(body.startTime, 20) ? body.startTime.trim() : '09:00';
+      const returnDate = isSafeString(body.returnDate, 10) ? body.returnDate.trim() : '';
+      const returnTime = isSafeString(body.returnTime, 20) ? body.returnTime.trim() : '09:00';
+      const requiresDrivingLicence = Boolean(body.requiresDrivingLicence);
+      const drivingLicenceNumber = isSafeString(body.drivingLicenceNumber, 40)
+        ? body.drivingLicenceNumber.trim().toUpperCase()
+        : '';
+
+      if (!vehicleId) {
+        res.status(400).json({ error: 'Please select a valid vehicle.' });
+        return;
+      }
+      if (customerName.length < 2) {
+        res.status(400).json({ error: 'Please enter customer full name.' });
+        return;
+      }
+      if (!/^[0-9]{10,15}$/.test(mobile)) {
+        res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
+        return;
+      }
+      if (!/^[0-9]{10,15}$/.test(whatsapp)) {
+        res.status(400).json({ error: 'Please enter a valid 10-digit WhatsApp number.' });
+        return;
+      }
+      if (currentAddress.length < 5) {
+        res.status(400).json({ error: 'Please enter your current address or Rishikesh hotel/stay address.' });
+        return;
+      }
+      if (riderAge < minAge || riderAge > 85) {
+        res.status(400).json({ error: `Rider must be at least ${minAge} years old for this vehicle.` });
+        return;
+      }
+      if (requiresDrivingLicence) {
+        const dlClean = drivingLicenceNumber.replace(/[\s\-]/g, '');
+        if (dlClean.length < 6 || !/^[A-Z0-9]{6,25}$/.test(dlClean)) {
+          res.status(400).json({ error: 'Please enter a valid Driving Licence number (e.g. UK0720220012345).' });
+          return;
+        }
+      }
+      if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(startDate) || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(returnDate)) {
+        res.status(400).json({ error: 'Please select valid pickup and return dates.' });
+        return;
+      }
+
+      const startMs = Date.parse(`${startDate}T${startTime.length === 5 ? startTime : '09:00'}:00`);
+      const returnMs = Date.parse(`${returnDate}T${returnTime.length === 5 ? returnTime : '09:00'}:00`);
+      if (Number.isNaN(startMs) || Number.isNaN(returnMs) || returnMs <= startMs) {
+        res.status(400).json({ error: 'Return date & time must be after pickup date & time.' });
+        return;
+      }
+
+      const lockedDates = enumerateDateRange(startDate, returnDate);
+      if (lockedDates.length === 0 || lockedDates.length > 60) {
+        res.status(400).json({ error: 'Rental duration must be between 1 and 60 days.' });
+        return;
+      }
+
+      const idempotencyKey =
+        isSafeString(body.idempotencyKey, 80) && /^[a-zA-Z0-9_\-]{8,80}$/.test(body.idempotencyKey)
+          ? body.idempotencyKey
+          : '';
+
+      // Server-side overlap check against Firestore locked dates + live in-memory concurrency holds
+      const unavailableSet = new Set<string>(
+        Array.isArray(body.unavailableDates)
+          ? body.unavailableDates.filter((d: unknown): d is string => typeof d === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d))
+          : []
+      );
+
+      const now = Date.now();
+      const conflictingDates: string[] = [];
+      for (const d of lockedDates) {
+        if (unavailableSet.has(d)) {
+          conflictingDates.push(d);
+          continue;
+        }
+        const holdKey = `${vehicleId}::${d}`;
+        const hold = rentalSlotHolds.get(holdKey);
+        if (hold && hold.expiresAt > now && hold.idempotencyKey !== idempotencyKey) {
+          conflictingDates.push(d);
+        }
+      }
+
+      if (conflictingDates.length > 0) {
+        res.status(409).json({
+          error: `This vehicle is already booked or blocked on ${conflictingDates.join(', ')}. Please pick different dates or another available vehicle.`,
+          conflictingDates,
+        });
+        return;
+      }
+
+      const perDayPrice =
+        typeof body.perDayPrice === 'number' && Number.isFinite(body.perDayPrice) && body.perDayPrice >= 0
+          ? body.perDayPrice
+          : 0;
+      const perHourPrice =
+        typeof body.perHourPrice === 'number' && Number.isFinite(body.perHourPrice) && body.perHourPrice >= 0
+          ? body.perHourPrice
+          : 0;
+      const securityDeposit =
+        typeof body.securityDeposit === 'number' && Number.isFinite(body.securityDeposit) && body.securityDeposit >= 0
+          ? Math.round(body.securityDeposit)
+          : 0;
+      const additionalCharges =
+        typeof body.additionalCharges === 'number' && Number.isFinite(body.additionalCharges) && body.additionalCharges >= 0
+          ? Math.round(body.additionalCharges)
+          : 0;
+
+      const durationHours = Math.max(1, Math.ceil((returnMs - startMs) / (1000 * 60 * 60)));
+      const durationDays = Math.max(1, Math.ceil(durationHours / 24));
+      const requestedMode = body.billingMode === 'hourly' ? 'hourly' : 'daily';
+      const billingMode: 'daily' | 'hourly' =
+        requestedMode === 'hourly' && perHourPrice > 0 && durationHours <= 12 ? 'hourly' : 'daily';
+
+      const rentalCharges =
+        billingMode === 'hourly'
+          ? Math.round(perHourPrice * durationHours)
+          : Math.round(perDayPrice * durationDays);
+
+      // Discount applies only to rental + additional charges, never reducing refundable security deposit
+      let discountAmount = 0;
+      if (body.offer && typeof body.offer === 'object') {
+        const minAmt = typeof body.offer.minBookingAmount === 'number' ? body.offer.minBookingAmount : 0;
+        const val = typeof body.offer.discountValue === 'number' && body.offer.discountValue > 0 ? body.offer.discountValue : 0;
+        if (rentalCharges + additionalCharges >= minAmt) {
+          if (body.offer.discountType === 'percentage') {
+            discountAmount = Math.round(((rentalCharges + additionalCharges) * Math.min(val, 90)) / 100);
+          } else if (body.offer.discountType === 'flat') {
+            discountAmount = Math.round(Math.min(val, rentalCharges + additionalCharges));
+          }
+        }
+      }
+
+      const netRentalAmount = Math.max(0, rentalCharges + additionalCharges - discountAmount);
+      const totalRequired = netRentalAmount + securityDeposit;
+
+      const allowPartial = Boolean(body.allowPartialPayment);
+      const advancePercent =
+        typeof body.advancePaymentPercent === 'number' && body.advancePaymentPercent >= 0 && body.advancePaymentPercent <= 100
+          ? body.advancePaymentPercent
+          : 30;
+      const advancePayment =
+        allowPartial && advancePercent > 0 && advancePercent < 100 && netRentalAmount > 0
+          ? Math.max(1, Math.round((netRentalAmount * advancePercent) / 100))
+          : netRentalAmount;
+      const remainingAmount = Math.max(0, totalRequired - advancePayment);
+
+      let bookingId: string;
+      const cached = idempotencyKey ? rentalIdempotencyCache.get(idempotencyKey) : undefined;
+      if (cached && cached.expiresAt > now) {
+        bookingId = cached.bookingId;
+      } else {
+        bookingId = generateRentalBookingId();
+      }
+
+      const expiresAt = now + 10 * 60 * 1000;
+      if (idempotencyKey) {
+        rentalIdempotencyCache.set(idempotencyKey, { bookingId, expiresAt });
+        for (const d of lockedDates) {
+          rentalSlotHolds.set(`${vehicleId}::${d}`, { bookingId, idempotencyKey, expiresAt });
+        }
+      }
+
+      const lookupKey = computeLookupKey(bookingId, mobile);
+      const upiId = isSafeString(body.upiId, 120) ? body.upiId.trim() : '';
+      const upiDisplayName = isSafeString(body.upiDisplayName, 120)
+        ? body.upiDisplayName.trim()
+        : 'Riddhi Siddhi Yatra Club';
+
+      let upiUri = '';
+      let qrDataUrl = '';
+      if (upiId && /^[a-zA-Z0-9.\-_]{2,80}@[a-zA-Z0-9.\-_]{2,40}$/.test(upiId) && advancePayment > 0) {
+        const params = new URLSearchParams({
+          pa: upiId,
+          pn: upiDisplayName,
+          am: advancePayment.toFixed(2),
+          cu: 'INR',
+          tn: `Bike Rental ${bookingId}`,
+        });
+        upiUri = `upi://pay?${params.toString()}`;
+        qrDataUrl = await QRCode.toDataURL(upiUri, {
+          width: 300,
+          margin: 2,
+          color: { dark: '#0B2545', light: '#FFFFFF' },
+        });
+      }
+
+      res.json({
+        bookingId,
+        lookupKey,
+        billingMode,
+        durationDays,
+        durationHours,
+        lockedDates,
+        rentalCharges,
+        additionalCharges,
+        discountAmount,
+        securityDeposit,
+        totalRequired,
+        advancePayment,
+        remainingAmount,
+        upiUri,
+        qrDataUrl,
+      });
+    } catch (err) {
+      console.error('Error preparing bike rental booking:', err);
+      res.status(500).json({ error: 'Unable to prepare bike rental request right now. Please try again.' });
+    }
+  });
+
+  app.post('/api/bike-rental/lookup-hash', lookupRateLimit, (req, res) => {
+    const bookingId = isSafeString(req.body?.bookingId, 32) ? req.body.bookingId.trim().toUpperCase() : '';
+    const mobile = normalizeMobile(req.body?.mobile);
+
+    if (!/^RSBR-[0-9]{4}-[A-Z0-9]{5,10}$/.test(bookingId)) {
+      res.status(400).json({ error: 'Invalid Bike Rental Booking ID format. Example: RSBR-2026-AB12CD' });
+      return;
+    }
+    if (!/^[0-9]{10,15}$/.test(mobile)) {
+      res.status(400).json({ error: 'Please enter the 10-digit registered mobile number.' });
+      return;
+    }
+
+    const lookupKey = computeLookupKey(bookingId, mobile);
+    res.json({ bookingId, lookupKey });
+  });
+
+  // ===========================================================================
+  // DEDICATED ROOM BOOKING SERVER APIs (Real Inventory + Overlap Check + UPI QR)
+  // ===========================================================================
+  const roomIdempotencyCache = new Map<string, { bookingId: string; expiresAt: number }>();
+  const roomSlotHolds = new Map<string, { bookingId: string; idempotencyKey: string; expiresAt: number }>();
+
+  const roomCleanup = setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of roomIdempotencyCache.entries()) {
+      if (entry.expiresAt <= now) roomIdempotencyCache.delete(key);
+    }
+    for (const [key, entry] of roomSlotHolds.entries()) {
+      if (entry.expiresAt <= now) roomSlotHolds.delete(key);
+    }
+  }, 5 * 60 * 1000);
+  roomCleanup.unref();
+
+  function generateRoomBookingId(): string {
+    const year = new Date().getFullYear();
+    const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    let suffix = '';
+    for (let i = 0; i < 6; i++) {
+      suffix += alphabet[crypto.randomInt(0, alphabet.length)];
+    }
+    return `RSRM-${year}-${suffix}`;
+  }
+
+  function enumerateStayNights(checkInDate: string, checkOutDate: string): string[] {
+    const nights: string[] = [];
+    const cursor = new Date(`${checkInDate}T00:00:00Z`);
+    const end = new Date(`${checkOutDate}T00:00:00Z`);
+    if (Number.isNaN(cursor.getTime()) || Number.isNaN(end.getTime()) || end <= cursor) {
+      return nights;
+    }
+    let guard = 0;
+    while (cursor < end && guard < 61) {
+      nights.push(cursor.toISOString().slice(0, 10));
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+      guard += 1;
+    }
+    return nights;
+  }
+
+  app.post('/api/rooms/prepare', bookingRateLimit, async (req, res) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== 'object') {
+        res.status(400).json({ error: 'Invalid room booking request payload.' });
+        return;
+      }
+
+      const roomId = isSafeString(body.roomId, 128) && /^[a-zA-Z0-9_\-]+$/.test(body.roomId) ? body.roomId : '';
+      const customerName = isSafeString(body.customerName, 120) ? body.customerName.trim() : '';
+      const mobile = normalizeMobile(body.mobile);
+      const checkInDate = isSafeString(body.checkInDate, 10) ? body.checkInDate.trim() : '';
+      const checkOutDate = isSafeString(body.checkOutDate, 10) ? body.checkOutDate.trim() : '';
+      const totalRooms =
+        typeof body.totalRooms === 'number' && Number.isInteger(body.totalRooms) && body.totalRooms >= 1 && body.totalRooms <= 100
+          ? body.totalRooms
+          : 0;
+      const maxGuestsPerRoom =
+        typeof body.maxGuestsPerRoom === 'number' && Number.isInteger(body.maxGuestsPerRoom) && body.maxGuestsPerRoom >= 1 && body.maxGuestsPerRoom <= 20
+          ? body.maxGuestsPerRoom
+          : 0;
+      const roomsBooked =
+        typeof body.roomsBooked === 'number' && Number.isInteger(body.roomsBooked) ? body.roomsBooked : 0;
+      const guests =
+        typeof body.guests === 'number' && Number.isInteger(body.guests) ? body.guests : 0;
+
+      if (!roomId || totalRooms < 1 || maxGuestsPerRoom < 1) {
+        res.status(400).json({ error: 'Please select a valid room.' });
+        return;
+      }
+      if (customerName.length < 2) {
+        res.status(400).json({ error: 'Please enter customer full name.' });
+        return;
+      }
+      if (!/^[0-9]{10,15}$/.test(mobile)) {
+        res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
+        return;
+      }
+      if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(checkInDate) || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(checkOutDate)) {
+        res.status(400).json({ error: 'Please select valid check-in and check-out dates.' });
+        return;
+      }
+      if (checkOutDate <= checkInDate) {
+        res.status(400).json({ error: 'Check-out date must be after check-in date.' });
+        return;
+      }
+
+      const stayNights = enumerateStayNights(checkInDate, checkOutDate);
+      if (stayNights.length < 1 || stayNights.length > 60) {
+        res.status(400).json({ error: 'Room stay duration must be between 1 and 60 nights.' });
+        return;
+      }
+
+      if (roomsBooked < 1 || roomsBooked > totalRooms) {
+        res.status(400).json({
+          error: `You can book between 1 and ${totalRooms} room${totalRooms > 1 ? 's' : ''} of this type.`,
+        });
+        return;
+      }
+
+      const maxAllowedGuests = maxGuestsPerRoom * roomsBooked;
+      if (guests < 1 || guests > maxAllowedGuests) {
+        res.status(400).json({
+          error: `Maximum ${maxAllowedGuests} guest${maxAllowedGuests > 1 ? 's' : ''} allowed for ${roomsBooked} room${roomsBooked > 1 ? 's' : ''} (${maxGuestsPerRoom} guests per room). Please increase the number of rooms.`,
+        });
+        return;
+      }
+
+      const idempotencyKey =
+        isSafeString(body.idempotencyKey, 80) && /^[a-zA-Z0-9_\-]{8,80}$/.test(body.idempotencyKey)
+          ? body.idempotencyKey
+          : '';
+
+      // Parse existing Firestore allocations for this room
+      const adminBlockedDates = new Set<string>();
+      const occupiedUnitsByDate = new Map<string, Set<number>>();
+
+      if (Array.isArray(body.occupiedAllocations)) {
+        for (const item of body.occupiedAllocations) {
+          if (!item || typeof item !== 'object') continue;
+          const date = typeof item.date === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(item.date) ? item.date : '';
+          if (!date) continue;
+          if (item.source === 'admin_block' || item.unitNumber === 0) {
+            adminBlockedDates.add(date);
+            continue;
+          }
+          if (typeof item.unitNumber === 'number' && Number.isInteger(item.unitNumber) && item.unitNumber >= 1) {
+            let set = occupiedUnitsByDate.get(date);
+            if (!set) {
+              set = new Set<number>();
+              occupiedUnitsByDate.set(date, set);
+            }
+            set.add(item.unitNumber);
+          }
+        }
+      }
+
+      const now = Date.now();
+      const unavailableDates: string[] = [];
+      let minAvailableAcrossStay = totalRooms;
+      const allocatedSlots: Array<{ id: string; roomId: string; date: string; unitNumber: number }> = [];
+
+      for (const nightDate of stayNights) {
+        if (adminBlockedDates.has(nightDate)) {
+          unavailableDates.push(nightDate);
+          minAvailableAcrossStay = 0;
+          continue;
+        }
+
+        const takenUnits = new Set<number>(occupiedUnitsByDate.get(nightDate) || []);
+        for (let u = 1; u <= totalRooms; u++) {
+          const holdKey = `${roomId}::${nightDate}::u${u}`;
+          const hold = roomSlotHolds.get(holdKey);
+          if (hold && hold.expiresAt > now && hold.idempotencyKey !== idempotencyKey) {
+            takenUnits.add(u);
+          }
+        }
+
+        const freeUnits: number[] = [];
+        for (let u = 1; u <= totalRooms; u++) {
+          if (!takenUnits.has(u)) freeUnits.push(u);
+        }
+
+        minAvailableAcrossStay = Math.min(minAvailableAcrossStay, freeUnits.length);
+
+        if (freeUnits.length < roomsBooked) {
+          unavailableDates.push(nightDate);
+          continue;
+        }
+
+        for (let i = 0; i < roomsBooked; i++) {
+          const unitNumber = freeUnits[i];
+          allocatedSlots.push({
+            id: `${roomId}_${nightDate}_u${unitNumber}`,
+            roomId,
+            date: nightDate,
+            unitNumber,
+          });
+        }
+      }
+
+      if (unavailableDates.length > 0) {
+        res.status(409).json({
+          error:
+            minAvailableAcrossStay === 0
+              ? `This room is sold out or blocked on ${unavailableDates.join(', ')}. Please choose different dates or another available room.`
+              : `Only ${minAvailableAcrossStay} room${minAvailableAcrossStay > 1 ? 's' : ''} available for your dates (insufficient on ${unavailableDates.join(', ')}).`,
+          unavailableDates,
+          availableRooms: minAvailableAcrossStay,
+        });
+        return;
+      }
+
+      const pricePerNight =
+        typeof body.pricePerNight === 'number' && Number.isFinite(body.pricePerNight) && body.pricePerNight >= 0
+          ? body.pricePerNight
+          : 0;
+      const additionalChargesPerRoom =
+        typeof body.additionalCharges === 'number' && Number.isFinite(body.additionalCharges) && body.additionalCharges >= 0
+          ? body.additionalCharges
+          : 0;
+
+      const nights = stayNights.length;
+      const roomCharges = Math.round(pricePerNight * nights * roomsBooked);
+      const additionalCharges = Math.round(additionalChargesPerRoom * roomsBooked);
+
+      let discountAmount = 0;
+      if (body.offer && typeof body.offer === 'object') {
+        const minAmt = typeof body.offer.minBookingAmount === 'number' ? body.offer.minBookingAmount : 0;
+        const val = typeof body.offer.discountValue === 'number' && body.offer.discountValue > 0 ? body.offer.discountValue : 0;
+        if (roomCharges + additionalCharges >= minAmt) {
+          if (body.offer.discountType === 'percentage') {
+            discountAmount = Math.round(((roomCharges + additionalCharges) * Math.min(val, 90)) / 100);
+          } else if (body.offer.discountType === 'flat') {
+            discountAmount = Math.round(Math.min(val, roomCharges + additionalCharges));
+          }
+        }
+      }
+
+      const totalAmount = Math.max(0, roomCharges + additionalCharges - discountAmount);
+      const allowPartial = Boolean(body.allowPartialPayment);
+      const advancePercent =
+        typeof body.advancePaymentPercent === 'number' && body.advancePaymentPercent >= 0 && body.advancePaymentPercent <= 100
+          ? body.advancePaymentPercent
+          : 30;
+      const requestedOption = body.paymentOption === 'advance' ? 'advance' : 'full';
+      const paymentOption: 'full' | 'advance' =
+        requestedOption === 'advance' && allowPartial && advancePercent > 0 && advancePercent < 100
+          ? 'advance'
+          : 'full';
+
+      const advancePayment =
+        paymentOption === 'advance' && totalAmount > 0
+          ? Math.max(1, Math.round((totalAmount * advancePercent) / 100))
+          : totalAmount;
+      const payableNowAmount = advancePayment;
+      const remainingAmount = Math.max(0, totalAmount - payableNowAmount);
+
+      let bookingId: string;
+      const cached = idempotencyKey ? roomIdempotencyCache.get(idempotencyKey) : undefined;
+      if (cached && cached.expiresAt > now) {
+        bookingId = cached.bookingId;
+      } else {
+        bookingId = generateRoomBookingId();
+      }
+
+      const expiresAt = now + 10 * 60 * 1000;
+      if (idempotencyKey) {
+        roomIdempotencyCache.set(idempotencyKey, { bookingId, expiresAt });
+        for (const slot of allocatedSlots) {
+          roomSlotHolds.set(`${slot.roomId}::${slot.date}::u${slot.unitNumber}`, {
+            bookingId,
+            idempotencyKey,
+            expiresAt,
+          });
+        }
+      }
+
+      const lookupKey = computeLookupKey(bookingId, mobile);
+      const upiId = isSafeString(body.upiId, 120) ? body.upiId.trim() : '';
+      const upiDisplayName = isSafeString(body.upiDisplayName, 120)
+        ? body.upiDisplayName.trim()
+        : 'Riddhi Siddhi Yatra Club';
+
+      let upiUri = '';
+      let qrDataUrl = '';
+      if (upiId && /^[a-zA-Z0-9.\-_]{2,80}@[a-zA-Z0-9.\-_]{2,40}$/.test(upiId) && payableNowAmount > 0) {
+        const params = new URLSearchParams({
+          pa: upiId,
+          pn: upiDisplayName,
+          am: payableNowAmount.toFixed(2),
+          cu: 'INR',
+          tn: `Room Booking ${bookingId}`,
+        });
+        upiUri = `upi://pay?${params.toString()}`;
+        qrDataUrl = await QRCode.toDataURL(upiUri, {
+          width: 300,
+          margin: 2,
+          color: { dark: '#0B2545', light: '#FFFFFF' },
+        });
+      }
+
+      res.json({
+        bookingId,
+        lookupKey,
+        nights,
+        stayNights,
+        allocatedSlots,
+        allocatedSlotIds: allocatedSlots.map((s) => s.id),
+        roomCharges,
+        additionalCharges,
+        discountAmount,
+        totalAmount,
+        advancePayment,
+        remainingAmount,
+        payableNowAmount,
+        paymentOption,
+        upiUri,
+        qrDataUrl,
+      });
+    } catch (err) {
+      console.error('Error preparing room booking:', err);
+      res.status(500).json({ error: 'Unable to prepare room booking right now. Please try again.' });
+    }
+  });
+
+  app.post('/api/rooms/lookup-hash', lookupRateLimit, (req, res) => {
+    const bookingId = isSafeString(req.body?.bookingId, 32) ? req.body.bookingId.trim().toUpperCase() : '';
+    const mobile = normalizeMobile(req.body?.mobile);
+
+    if (!/^RSRM-[0-9]{4}-[A-Z0-9]{5,10}$/.test(bookingId)) {
+      res.status(400).json({ error: 'Invalid Room Booking ID format. Example: RSRM-2026-AB12CD' });
       return;
     }
     if (!/^[0-9]{10,15}$/.test(mobile)) {

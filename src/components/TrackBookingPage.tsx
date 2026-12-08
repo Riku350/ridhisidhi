@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  BedDouble,
+  Bike,
   CheckCircle2,
   Clock,
   Download,
@@ -16,16 +18,35 @@ import type {
   BookingLookupRecord,
   BookingStatus,
   PdfTemplateType,
+  RentalBookingLookupRecord,
+  RentalVehicle,
+  RoomBookingLookupRecord,
+  RoomItem,
   ServiceItem,
   WebsiteSettings,
 } from '../types/models';
 import { lookupCustomerBooking } from '../lib/firestoreService';
+import {
+  formatDateReadable,
+  formatTime12Hour,
+  lookupBikeRentalBooking,
+  RENTAL_STATUS_STEPS,
+} from '../lib/bikeRentalService';
+import {
+  lookupRoomBooking,
+  ROOM_BOOKING_STEPS,
+  ROOM_CATEGORY_LABELS,
+} from '../lib/roomService';
 import { buildWhatsAppLink, formatINR } from '../lib/utils';
 import { generateBrandPdf, PDF_TEMPLATE_OPTIONS } from '../lib/pdfTemplates';
+import { generateBikeRentalPdf } from '../lib/bikeRentalPdf';
+import { fromRoomLookupRecord, printRoomBookingPdf } from '../lib/roomBookingPdf';
 
 interface TrackBookingPageProps {
   settings: WebsiteSettings;
   services?: ServiceItem[];
+  rentalVehicles?: RentalVehicle[];
+  rooms?: RoomItem[];
   prefillBookingId?: string;
   prefillMobile?: string;
 }
@@ -47,6 +68,8 @@ function getStepIndex(status: BookingStatus): number {
 export function TrackBookingPage({
   settings,
   services = [],
+  rentalVehicles = [],
+  rooms = [],
   prefillBookingId = '',
   prefillMobile = '',
 }: TrackBookingPageProps) {
@@ -55,6 +78,8 @@ export function TrackBookingPage({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<BookingLookupRecord | null>(null);
+  const [rentalResult, setRentalResult] = useState<RentalBookingLookupRecord | null>(null);
+  const [roomResult, setRoomResult] = useState<RoomBookingLookupRecord | null>(null);
   const [searched, setSearched] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<PdfTemplateType>('booking_request');
 
@@ -62,6 +87,8 @@ export function TrackBookingPage({
     setError('');
     setSearched(false);
     setResult(null);
+    setRentalResult(null);
+    setRoomResult(null);
 
     const cleanId = idValue.trim().toUpperCase();
     const cleanMob = mobileValue.replace(/\D/g, '');
@@ -72,20 +99,30 @@ export function TrackBookingPage({
 
     setLoading(true);
     try {
-      const record = await lookupCustomerBooking(cleanId, cleanMob);
-      setResult(record);
-      if (record) {
-        setSelectedTemplate(
-          record.bookingStatus === 'Booking Confirmed' ||
-            record.bookingStatus === 'Service Scheduled' ||
-            record.bookingStatus === 'Service Completed'
-            ? 'confirmed_voucher'
-            : record.paymentStatus === 'Payment Verified'
-            ? 'payment_receipt'
-            : 'booking_request'
-        );
+      if (cleanId.startsWith('RSRM-')) {
+        const roomRecord = await lookupRoomBooking(cleanId, cleanMob);
+        setRoomResult(roomRecord);
+        setSearched(true);
+      } else if (cleanId.startsWith('RSBR-')) {
+        const bikeRecord = await lookupBikeRentalBooking(cleanId, cleanMob);
+        setRentalResult(bikeRecord);
+        setSearched(true);
+      } else {
+        const record = await lookupCustomerBooking(cleanId, cleanMob);
+        setResult(record);
+        if (record) {
+          setSelectedTemplate(
+            record.bookingStatus === 'Booking Confirmed' ||
+              record.bookingStatus === 'Service Scheduled' ||
+              record.bookingStatus === 'Service Completed'
+              ? 'confirmed_voucher'
+              : record.paymentStatus === 'Payment Verified'
+              ? 'payment_receipt'
+              : 'booking_request'
+          );
+        }
+        setSearched(true);
       }
-      setSearched(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to look up booking.');
     } finally {
@@ -143,7 +180,7 @@ export function TrackBookingPage({
             type="text"
             value={bookingId}
             onChange={(e) => setBookingId(e.target.value.toUpperCase())}
-            placeholder="e.g. RSSC-2026-AB12CD"
+            placeholder="e.g. RSSC-..., RSRM-..., or RSBR-..."
             maxLength={32}
             className="w-full min-h-[46px] px-3.5 py-2.5 text-sm font-mono-tabular uppercase border border-slate-300 rounded-xl focus:outline-none focus:border-[#0B2545]"
           />
@@ -180,13 +217,304 @@ export function TrackBookingPage({
         </div>
       )}
 
-      {searched && !result && !error && (
+      {searched && !result && !rentalResult && !roomResult && !error && (
         <div className="p-8 rounded-2xl bg-white border border-slate-200 text-center space-y-2 shadow-xs">
           <p className="font-display font-bold text-lg text-[#0B2545]">No matching booking found</p>
           <p className="text-sm text-slate-600">
-            Double-check both your Booking ID and registered mobile number. Need assistance? WhatsApp our desk at{' '}
+            Double-check both your Booking ID (RSSC-... for Services, RSRM-... for Rooms, or RSBR-... for Bike Rental) and registered mobile number. Need assistance? WhatsApp our desk at{' '}
             <span className="font-mono-tabular font-bold text-[#0B2545]">{settings.whatsappNumber}</span>.
           </p>
+        </div>
+      )}
+
+      {roomResult && (
+        <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-md">
+          <div className="p-6 sm:p-7 bg-[#0B2545] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p className="inline-flex items-center gap-1.5 font-mono-tabular text-xs font-bold uppercase tracking-wider text-[#F5B700]">
+                <BedDouble className="w-4 h-4" />
+                {roomResult.bookingId} • Rishikesh Room Booking
+              </p>
+              <h2 className="font-display text-2xl font-bold text-white mt-1">
+                {roomResult.roomName}
+              </h2>
+              <p className="text-sm text-slate-200 mt-1">
+                {roomResult.customerDisplayName} • {ROOM_CATEGORY_LABELS[roomResult.roomCategory]} •{' '}
+                {roomResult.checkInDate} → {roomResult.checkOutDate} ({roomResult.nights} night
+                {roomResult.nights > 1 ? 's' : ''}, {roomResult.roomsBooked} room
+                {roomResult.roomsBooked > 1 ? 's' : ''}, {roomResult.guests} guest
+                {roomResult.guests > 1 ? 's' : ''})
+              </p>
+            </div>
+            <div className="sm:text-right bg-white/10 rounded-2xl px-4 py-3 border border-white/15">
+              <span className="block text-[11px] uppercase tracking-wider text-slate-300">
+                Room Status
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-sm font-bold mt-0.5 text-[#F5B700]">
+                {roomResult.bookingStatus}
+              </span>
+              <span className="block text-xs text-slate-200 mt-1">
+                Payment: <strong className="text-white">{roomResult.paymentStatus}</strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="p-6 sm:p-7 space-y-6">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-[#F4F8FC] border border-blue-100">
+                <p className="text-slate-500">Room Charges</p>
+                <p className="font-mono-tabular font-extrabold text-base text-[#0B2545] mt-0.5">
+                  {formatINR(roomResult.roomCharges)}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F4F8FC] border border-blue-100">
+                <p className="text-slate-500">Total Amount</p>
+                <p className="font-mono-tabular font-extrabold text-base text-[#0B2545] mt-0.5">
+                  {formatINR(roomResult.totalAmount)}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                <p className="text-emerald-800">Paid / Advance</p>
+                <p className="font-mono-tabular font-extrabold text-base text-emerald-950 mt-0.5">
+                  {formatINR(roomResult.payableNowAmount)}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                <p className="text-amber-800">Remaining at Check-in</p>
+                <p className="font-mono-tabular font-extrabold text-base text-amber-950 mt-0.5">
+                  {formatINR(roomResult.remainingAmount)}
+                </p>
+              </div>
+            </div>
+
+            {roomResult.rejectionReason && (
+              <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-sm text-rose-900">
+                <p className="font-bold">Admin Desk Note:</p>
+                <p className="mt-1">{roomResult.rejectionReason}</p>
+              </div>
+            )}
+
+            <div>
+              <h3 className="font-display text-base font-bold text-[#0B2545] mb-3">
+                Room Booking Progress
+              </h3>
+              <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {ROOM_BOOKING_STEPS.map((stepLabel, idx) => {
+                  const activeIdx = ROOM_BOOKING_STEPS.indexOf(roomResult.bookingStatus);
+                  const neg =
+                    roomResult.bookingStatus === 'Booking Rejected' ||
+                    roomResult.bookingStatus === 'Booking Cancelled';
+                  const done = !neg && activeIdx >= idx;
+                  const current = !neg && activeIdx === idx;
+                  return (
+                    <li
+                      key={stepLabel}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-xs ${
+                        current
+                          ? 'border-[#0B2545] bg-[#EFF6FF] font-bold text-[#0B2545]'
+                          : done
+                            ? 'border-emerald-200 bg-emerald-50/50 text-slate-800 font-semibold'
+                            : 'border-slate-200 bg-slate-50/50 text-slate-400'
+                      }`}
+                    >
+                      <span
+                        className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-[11px] font-bold ${
+                          done ? 'bg-[#0B2545] text-[#F5B700]' : 'bg-white border border-slate-300'
+                        }`}
+                      >
+                        {done ? <CheckCircle2 className="w-3.5 h-3.5" /> : idx + 1}
+                      </span>
+                      <span>{stepLabel}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+
+            <div className="pt-4 border-t border-slate-200 flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const matchedRoom = rooms.find((r) => r.name === roomResult.roomName);
+                  printRoomBookingPdf(
+                    fromRoomLookupRecord(roomResult, {
+                      roomRules: matchedRoom?.roomRules,
+                      checkInTime: matchedRoom?.checkInTime,
+                      checkOutTime: matchedRoom?.checkOutTime,
+                      location: matchedRoom?.location,
+                    }),
+                    settings,
+                  );
+                }}
+                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-[#0B2545] text-white text-xs font-bold hover:bg-[#134074] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#F5B700]" />
+                Download / Print Room Booking PDF
+              </button>
+              <a
+                href={buildWhatsAppLink(
+                  settings.whatsappNumber,
+                  `Namaste RIDDHI SIDDHI YATRA CLUB, checking Room Booking ID ${roomResult.bookingId} (${roomResult.roomName}, ${roomResult.checkInDate} to ${roomResult.checkOutDate}).`,
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-[#25D366] text-white text-xs font-bold hover:bg-[#1ebe5d]"
+              >
+                <MessageCircle className="w-4 h-4" />
+                WhatsApp Support
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {rentalResult && (
+        <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-md">
+          <div className="p-6 sm:p-7 bg-[#0B2545] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p className="inline-flex items-center gap-1.5 font-mono-tabular text-xs font-bold uppercase tracking-wider text-[#F5B700]">
+                <Bike className="w-4 h-4" />
+                {rentalResult.bookingId} • Bike &amp; Scooty Rental
+              </p>
+              <h2 className="font-display text-2xl font-bold text-white mt-1">
+                {rentalResult.vehicleName}
+              </h2>
+              <p className="text-sm text-slate-200 mt-1">
+                {rentalResult.customerDisplayName} • {formatDateReadable(rentalResult.startDate)} (
+                {formatTime12Hour(rentalResult.startTime)}) →{' '}
+                {formatDateReadable(rentalResult.returnDate)} (
+                {formatTime12Hour(rentalResult.returnTime)})
+              </p>
+            </div>
+            <div className="sm:text-right bg-white/10 rounded-2xl px-4 py-3 border border-white/15">
+              <span className="block text-[11px] uppercase tracking-wider text-slate-300">
+                Rental Status
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-sm font-bold mt-0.5 text-[#F5B700]">
+                {rentalResult.bookingStatus}
+              </span>
+              <span className="block text-xs text-slate-200 mt-1">
+                Payment: <strong className="text-white">{rentalResult.paymentStatus}</strong>
+              </span>
+              <span className="block text-xs text-slate-200 mt-0.5">
+                Deposit: <strong className="text-white">{rentalResult.depositStatus}</strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="p-6 sm:p-7 space-y-6">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-[#F4F8FC] border border-blue-100">
+                <p className="text-slate-500">Rental Charges</p>
+                <p className="font-mono-tabular font-extrabold text-base text-[#0B2545] mt-0.5">
+                  {formatINR(rentalResult.rentalCharges)}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                <p className="text-amber-800">Refundable Deposit</p>
+                <p className="font-mono-tabular font-extrabold text-base text-amber-950 mt-0.5">
+                  {formatINR(rentalResult.securityDeposit)}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F4F8FC] border border-blue-100">
+                <p className="text-slate-500">Total Required</p>
+                <p className="font-mono-tabular font-extrabold text-base text-[#0B2545] mt-0.5">
+                  {formatINR(rentalResult.totalRequired)}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F4F8FC] border border-blue-100">
+                <p className="text-slate-500">Remaining at Pickup</p>
+                <p className="font-mono-tabular font-extrabold text-base text-[#0B2545] mt-0.5">
+                  {formatINR(rentalResult.remainingAmount)}
+                </p>
+              </div>
+            </div>
+
+            {rentalResult.rejectionReason && (
+              <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-sm text-rose-900">
+                <p className="font-bold">Admin Desk Note:</p>
+                <p className="mt-1">{rentalResult.rejectionReason}</p>
+              </div>
+            )}
+
+            <div>
+              <h3 className="font-display text-base font-bold text-[#0B2545] mb-3">
+                9-Stage Bike Rental Verification Progress
+              </h3>
+              <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {RENTAL_STATUS_STEPS.map((step, idx) => {
+                  const activeIdx = RENTAL_STATUS_STEPS.indexOf(rentalResult.bookingStatus);
+                  const neg =
+                    rentalResult.bookingStatus === 'Booking Rejected' ||
+                    rentalResult.bookingStatus === 'Booking Cancelled';
+                  const done = !neg && activeIdx >= idx;
+                  const current = !neg && activeIdx === idx;
+                  return (
+                    <li
+                      key={step}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-xs ${
+                        current
+                          ? 'border-[#0B2545] bg-[#EFF6FF] font-bold text-[#0B2545]'
+                          : done
+                            ? 'border-emerald-200 bg-emerald-50/50 text-slate-800 font-semibold'
+                            : 'border-slate-200 bg-slate-50/50 text-slate-400'
+                      }`}
+                    >
+                      <span
+                        className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-[11px] font-bold ${
+                          done ? 'bg-[#0B2545] text-[#F5B700]' : 'bg-white border border-slate-300'
+                        }`}
+                      >
+                        {done ? <CheckCircle2 className="w-3.5 h-3.5" /> : idx + 1}
+                      </span>
+                      <span>{step}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+
+            <div className="pt-4 border-t border-slate-200 flex flex-wrap gap-2.5">
+              {(
+                [
+                  { kind: 'rental_agreement', label: 'Rental Agreement PDF' },
+                  { kind: 'rental_invoice', label: 'Rental Invoice & Deposit PDF' },
+                  { kind: 'rental_request_receipt', label: 'Booking Receipt PDF' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.kind}
+                  type="button"
+                  onClick={() =>
+                    generateBikeRentalPdf({
+                      kind: item.kind,
+                      booking: rentalResult,
+                      vehicle:
+                        rentalVehicles.find((v) => v.name === rentalResult.vehicleName) || null,
+                      settings,
+                      mode: 'download',
+                    })
+                  }
+                  className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-[#0B2545] text-white text-xs font-bold hover:bg-[#134074] cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#F5B700]" />
+                  {item.label}
+                </button>
+              ))}
+              <a
+                href={buildWhatsAppLink(
+                  settings.whatsappNumber,
+                  `Namaste RIDDHI SIDDHI YATRA CLUB, checking Bike Rental Booking ID ${rentalResult.bookingId} (${rentalResult.vehicleName}).`
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-[#25D366] text-white text-xs font-bold hover:bg-[#1ebe5d]"
+              >
+                <MessageCircle className="w-4 h-4" />
+                WhatsApp Support
+              </a>
+            </div>
+          </div>
         </div>
       )}
 

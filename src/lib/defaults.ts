@@ -1,4 +1,11 @@
-import type { GalleryPhoto, HeroBanner, ServiceItem, WebsiteSettings } from '../types/models';
+import type {
+  GalleryPhoto,
+  HeroBanner,
+  RentalVehicle,
+  RoomItem,
+  ServiceItem,
+  WebsiteSettings,
+} from '../types/models';
 
 export const ASSET_IMAGES = {
   hero: '/src/assets/images/hero_rishikesh_ganga_1796728754159.jpg',
@@ -7,6 +14,14 @@ export const ASSET_IMAGES = {
   camping: '/src/assets/images/activity_riverside_camping_1796728755063.jpg',
   chardham: '/src/assets/images/spiritual_chardham_himalayas_1796728755923.jpg',
   gangaAarti: '/src/assets/images/spiritual_ganga_aarti_1796728757017.jpg',
+  bikeHero: '/src/assets/images/bike_rental_hero_rishikesh_1796734004656.jpg',
+  rentalScooty: '/src/assets/images/rental_scooty_rishikesh_1796734004516.jpg',
+  rentalClassicBike: '/src/assets/images/rental_motorcycle_classic_1796734007152.jpg',
+  rentalAdventureBike: '/src/assets/images/rental_adventure_bike_1796734004634.jpg',
+  roomsHero: '/src/assets/images/rooms_hero_rishikesh_1796735200417.jpg',
+  roomDeluxe: '/src/assets/images/room_deluxe_ganga_view_1796735202348.jpg',
+  roomFamily: '/src/assets/images/room_family_suite_1796735202553.jpg',
+  roomSingle: '/src/assets/images/room_cozy_single_1796735203589.jpg',
 } as const;
 
 export const DEFAULT_SETTINGS: WebsiteSettings = {
@@ -505,3 +520,280 @@ export const DEFAULT_GALLERY_ITEMS: GalleryPhoto[] = [
     sortOrder: 6,
   },
 ];
+
+export const DEFAULT_RENTAL_TERMS = `1. Original valid Driving Licence (Two-Wheeler / MCWG / MCWOG) and secondary Government ID must be presented in person at vehicle handover.
+2. Minimum rider age is 18 years (21 years for premium touring motorcycles). Helmets are mandatory for both rider and pillion across Uttarakhand.
+3. Fuel is not included in the rental tariff. Vehicle must be returned with the same fuel level as recorded at pickup.
+4. Any traffic challan, overspeeding fine, parking penalty, or accidental damage during the rental period is solely the rider's responsibility.
+5. Late returns beyond the agreed return time attract additional hourly/daily charges as per club tariff.
+6. Submitting a booking request or sending WhatsApp details does NOT auto-confirm the vehicle. Confirmation is issued only after admin document check and payment verification.
+7. Riding under the influence of alcohol/intoxicants or sub-renting the vehicle to a third party is strictly prohibited and forfeits the security deposit.`;
+
+export const DEFAULT_DEPOSIT_REFUND_POLICY = `Security Deposit is strictly refundable and tracked separately from rental charges. Upon safe, on-time return of the vehicle and helmets in original condition (after quick physical & challan check at our Laxman Jhula desk), 100% of the security deposit is refunded via UPI or cash. Deductions apply only in case of physical damage, missing accessories/helmets, traffic fines, or unpaid overtime.`;
+
+/**
+ * Starter vehicle templates shown when admin has not yet added vehicles in Firestore.
+ * Admin can initialize/edit/replace all prices, deposits, photos, and private registration numbers in Admin -> Bike Rental Manager.
+ */
+export const DEFAULT_RENTAL_VEHICLES_TEMPLATES: RentalVehicle[] = [
+  {
+    id: 'honda-activa-6g',
+    slug: 'honda-activa-6g',
+    name: 'Honda Activa 6G',
+    brand: 'Honda',
+    model: 'Activa 6G 110cc',
+    category: 'scooty',
+    images: [ASSET_IMAGES.rentalScooty],
+    description:
+      'Smooth, fuel-efficient automatic scooty ideal for Laxman Jhula cafes, Tapovan, Beatles Ashram, and Rishikesh ghats.',
+    perHourPrice: 0,
+    perDayPrice: 500,
+    securityDeposit: 1000,
+    additionalCharges: 0,
+    availabilityStatus: 'available',
+    fuelPolicy: 'Same-to-same fuel level (Fuel excluded)',
+    helmetAvailability: '2 Sanitized ISI Helmets Included',
+    rentalTerms: DEFAULT_RENTAL_TERMS,
+    depositRefundPolicy: DEFAULT_DEPOSIT_REFUND_POLICY,
+    pickupLocation: 'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh',
+    features: ['Automatic Gearless', '2 ISI Helmets', 'Under-Seat Storage', 'Mobile Holder'],
+    minAge: 18,
+    requiresDrivingLicence: true,
+    requiresAdditionalId: true,
+    requiresLivePhoto: false,
+    active: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'tvs-ntorq-125',
+    slug: 'tvs-ntorq-125',
+    name: 'TVS NTorq 125',
+    brand: 'TVS',
+    model: 'NTorq 125 Race Edition',
+    category: 'scooter',
+    images: [ASSET_IMAGES.rentalScooty, ASSET_IMAGES.bikeHero],
+    description:
+      'Peppy 125cc hill-ready scooter with strong uphill torque for Neelkanth Road, Neer Garh Waterfall, and Shivpuri.',
+    perHourPrice: 0,
+    perDayPrice: 600,
+    securityDeposit: 1000,
+    additionalCharges: 0,
+    availabilityStatus: 'available',
+    fuelPolicy: 'Same-to-same fuel level (Fuel excluded)',
+    helmetAvailability: '2 Sanitized ISI Helmets Included',
+    rentalTerms: DEFAULT_RENTAL_TERMS,
+    depositRefundPolicy: DEFAULT_DEPOSIT_REFUND_POLICY,
+    pickupLocation: 'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh',
+    features: ['125cc Hill Torque', 'Digital Console', '2 ISI Helmets', 'Disc Brake'],
+    minAge: 18,
+    requiresDrivingLicence: true,
+    requiresAdditionalId: true,
+    requiresLivePhoto: false,
+    active: true,
+    sortOrder: 2,
+  },
+  {
+    id: 'royal-enfield-classic-350',
+    slug: 'royal-enfield-classic-350',
+    name: 'Royal Enfield Classic 350',
+    brand: 'Royal Enfield',
+    model: 'Classic 350 Dual-Channel ABS',
+    category: 'motorcycle',
+    images: [ASSET_IMAGES.rentalClassicBike],
+    description:
+      'Iconic cruiser motorcycle tuned for effortless mountain cruising from Rishikesh to Devprayag, Mussoorie, and Tehri Lake.',
+    perHourPrice: 0,
+    perDayPrice: 1200,
+    securityDeposit: 2000,
+    additionalCharges: 0,
+    availabilityStatus: 'available',
+    fuelPolicy: 'Same-to-same fuel level (Fuel excluded)',
+    helmetAvailability: '2 Full-Face ISI Helmets Included',
+    rentalTerms: DEFAULT_RENTAL_TERMS,
+    depositRefundPolicy: DEFAULT_DEPOSIT_REFUND_POLICY,
+    pickupLocation: 'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh',
+    features: ['350cc Cruiser', 'Dual-Channel ABS', '2 Full-Face Helmets', 'Luggage Mount Ready'],
+    minAge: 18,
+    requiresDrivingLicence: true,
+    requiresAdditionalId: true,
+    requiresLivePhoto: true,
+    active: true,
+    sortOrder: 3,
+  },
+  {
+    id: 'royal-enfield-himalayan',
+    slug: 'royal-enfield-himalayan',
+    name: 'Royal Enfield Himalayan 411',
+    brand: 'Royal Enfield',
+    model: 'Himalayan Adventure Tourer',
+    category: 'premium_bike',
+    images: [ASSET_IMAGES.rentalAdventureBike],
+    description:
+      'Purpose-built Himalayan adventure touring machine for high-altitude Garhwal passes, Chopta, Auli, and long mountain circuits.',
+    perHourPrice: 0,
+    perDayPrice: 1600,
+    securityDeposit: 3000,
+    additionalCharges: 0,
+    availabilityStatus: 'available',
+    fuelPolicy: 'Same-to-same fuel level (Fuel excluded)',
+    helmetAvailability: '2 Adventure ISI Helmets Included',
+    rentalTerms: DEFAULT_RENTAL_TERMS,
+    depositRefundPolicy: DEFAULT_DEPOSIT_REFUND_POLICY,
+    pickupLocation: 'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh',
+    features: ['Long-Travel Suspension', 'Dual-Channel ABS', 'Luggage Rack', 'USB Charger'],
+    minAge: 21,
+    requiresDrivingLicence: true,
+    requiresAdditionalId: true,
+    requiresLivePhoto: true,
+    active: true,
+    sortOrder: 4,
+  },
+];
+
+export const DEFAULT_ROOM_RULES = `1. Standard Check-in time is 12:00 PM and Check-out time is 11:00 AM (early check-in / late check-out subject to availability).
+2. Original valid Government Photo ID (Aadhaar / Passport / Driving Licence / Voter ID) is required for all adult guests at reception check-in.
+3. Clicking "I HAVE PAID" sends a payment verification request to our Rishikesh desk. Room confirmation is issued only after manual admin payment verification.
+4. Quiet hours are observed after 10:30 PM in respect of ashram surroundings and fellow travellers.
+5. Alcohol, smoking inside rooms, and non-vegetarian food within the ashram zone are strictly prohibited.
+6. Any remaining balance after advance payment is payable at reception upon check-in.`;
+
+/**
+ * Starter room catalog shown when admin has not yet created custom rooms in Firestore.
+ * Admin can initialize, edit, delete, or add unlimited rooms in Admin Panel -> Room Booking Manager.
+ * Room availability is always computed strictly from totalRooms minus live room_date_allocations.
+ */
+export const DEFAULT_ROOMS_TEMPLATES: RoomItem[] = [
+  {
+    id: 'deluxe-ganga-view-ac',
+    slug: 'deluxe-ganga-view-ac',
+    name: 'Deluxe Ganga View AC Room',
+    category: 'deluxe_room',
+    images: [ASSET_IMAGES.roomDeluxe, ASSET_IMAGES.roomsHero],
+    description:
+      'Airy Himalayan-view deluxe double room with private balcony overlooking Laxman Jhula hills and serene Ganga breeze, finished with warm teak accents and crisp linens.',
+    bedDetails: '1 King-Size Double Bed',
+    pricePerNight: 2200,
+    additionalCharges: 0,
+    totalRooms: 4,
+    maxGuestsPerRoom: 3,
+    checkInTime: '12:00 PM',
+    checkOutTime: '11:00 AM',
+    location: 'Near Paidal Marg, Laxman Jhula, Rishikesh',
+    facilities: {
+      ac: true,
+      attachedBathroom: true,
+      wifi: true,
+      hotWater: true,
+      balcony: true,
+      parking: false,
+      powerBackup: true,
+      riverView: true,
+      tv: true,
+      extraMattress: true,
+    },
+    roomRules: DEFAULT_ROOM_RULES,
+    availabilityStatus: 'available',
+    active: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'himalayan-family-suite',
+    slug: 'himalayan-family-suite',
+    name: 'Himalayan Family Room (AC)',
+    category: 'family_room',
+    images: [ASSET_IMAGES.roomFamily, ASSET_IMAGES.roomsHero],
+    description:
+      'Spacious sunlit family accommodation designed for groups and pilgrims with two comfortable double beds, attached geyser bathroom, and calm balcony views.',
+    bedDetails: '2 Queen Double Beds',
+    pricePerNight: 3200,
+    additionalCharges: 0,
+    totalRooms: 3,
+    maxGuestsPerRoom: 5,
+    checkInTime: '12:00 PM',
+    checkOutTime: '11:00 AM',
+    location: 'Near Paidal Marg, Laxman Jhula, Rishikesh',
+    facilities: {
+      ac: true,
+      attachedBathroom: true,
+      wifi: true,
+      hotWater: true,
+      balcony: true,
+      parking: true,
+      powerBackup: true,
+      riverView: false,
+      tv: true,
+      extraMattress: true,
+    },
+    roomRules: DEFAULT_ROOM_RULES,
+    availabilityStatus: 'available',
+    active: true,
+    sortOrder: 2,
+  },
+  {
+    id: 'double-bed-comfort-room',
+    slug: 'double-bed-comfort-room',
+    name: 'Standard Double Bed Room',
+    category: 'double_bed_room',
+    images: [ASSET_IMAGES.roomsHero, ASSET_IMAGES.roomDeluxe],
+    description:
+      'Clean, peaceful double-bed room just steps away from Laxman Jhula Paidal Marg and Ganga ghats — ideal for couples, friends, and rafting groups.',
+    bedDetails: '1 Queen Double Bed',
+    pricePerNight: 1500,
+    additionalCharges: 0,
+    totalRooms: 5,
+    maxGuestsPerRoom: 2,
+    checkInTime: '12:00 PM',
+    checkOutTime: '11:00 AM',
+    location: 'Anand Dham Ashram Lane, Laxman Jhula, Rishikesh',
+    facilities: {
+      ac: true,
+      attachedBathroom: true,
+      wifi: true,
+      hotWater: true,
+      balcony: false,
+      parking: false,
+      powerBackup: true,
+      riverView: false,
+      tv: false,
+      extraMattress: false,
+    },
+    roomRules: DEFAULT_ROOM_RULES,
+    availabilityStatus: 'available',
+    active: true,
+    sortOrder: 3,
+  },
+  {
+    id: 'cozy-single-non-ac',
+    slug: 'cozy-single-non-ac',
+    name: 'Cozy Solo / Non-AC Room',
+    category: 'single_room',
+    images: [ASSET_IMAGES.roomSingle],
+    description:
+      'Quiet, spotless budget-friendly single room with natural mountain ventilation, attached clean bathroom, and Wi-Fi — perfect for solo yoga learners and yatris.',
+    bedDetails: '1 Single Comfort Bed',
+    pricePerNight: 900,
+    additionalCharges: 0,
+    totalRooms: 4,
+    maxGuestsPerRoom: 1,
+    checkInTime: '12:00 PM',
+    checkOutTime: '11:00 AM',
+    location: 'Anand Dham Ashram Lane, Laxman Jhula, Rishikesh',
+    facilities: {
+      ac: false,
+      attachedBathroom: true,
+      wifi: true,
+      hotWater: true,
+      balcony: false,
+      parking: false,
+      powerBackup: true,
+      riverView: false,
+      tv: false,
+      extraMattress: false,
+    },
+    roomRules: DEFAULT_ROOM_RULES,
+    availabilityStatus: 'available',
+    active: true,
+    sortOrder: 4,
+  },
+];
+

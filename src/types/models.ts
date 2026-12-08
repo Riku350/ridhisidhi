@@ -315,3 +315,327 @@ export interface BookingStatusLog {
   note?: string;
   createdAt?: unknown;
 }
+
+// ============================================================================
+// ADVANCED BIKE & SCOOTY RENTAL SYSTEM (COMPLETELY SEPARATE FROM TRAVEL)
+// ============================================================================
+
+export type VehicleCategory =
+  | 'scooty'
+  | 'scooter'
+  | 'motorcycle'
+  | 'premium_bike'
+  | 'other';
+
+export type VehicleAvailabilityStatus = 'available' | 'unavailable' | 'maintenance';
+
+export type RentalBookingStatus =
+  | 'Booking Request Submitted'
+  | 'Admin Verification Pending'
+  | 'Documents Verification'
+  | 'Payment Pending'
+  | 'Booking Confirmed'
+  | 'Vehicle Handed Over'
+  | 'Vehicle Returned'
+  | 'Deposit Refund Pending'
+  | 'Booking Completed'
+  | 'Booking Rejected'
+  | 'Booking Cancelled';
+
+export type RentalDepositStatus =
+  | 'Not Collected'
+  | 'Collected'
+  | 'Refund Pending'
+  | 'Refunded'
+  | 'Adjusted';
+
+export type RentalDocumentCategory =
+  | 'driving_licence_front'
+  | 'driving_licence_back'
+  | 'additional_id_proof'
+  | 'customer_live_photo';
+
+export interface RentalVehicle {
+  id: string;
+  slug: string;
+  name: string;
+  brand: string;
+  model: string;
+  category: VehicleCategory;
+  images: string[];
+  description: string;
+  perHourPrice?: number;
+  perDayPrice: number;
+  securityDeposit: number;
+  additionalCharges?: number;
+  availabilityStatus: VehicleAvailabilityStatus;
+  fuelPolicy: string;
+  helmetAvailability: string;
+  rentalTerms: string;
+  depositRefundPolicy: string;
+  pickupLocation: string;
+  features: string[];
+  minAge: number;
+  requiresDrivingLicence: boolean;
+  requiresAdditionalId: boolean;
+  requiresLivePhoto: boolean;
+  active: boolean;
+  sortOrder: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface RentalVehiclePrivate {
+  vehicleId: string;
+  registrationNumber: string;
+  insuranceValidUntil?: string;
+  rcNote?: string;
+  updatedAt?: unknown;
+}
+
+export interface RentalDateLock {
+  id: string; // `${vehicleId}_${YYYY-MM-DD}`
+  vehicleId: string;
+  date: string; // YYYY-MM-DD
+  bookingId: string; // RSBR-* or ADMIN_BLOCK
+  source: 'booking' | 'admin_block';
+  note?: string;
+  createdAt?: unknown;
+}
+
+export interface RentalUploadedDocDraft {
+  docId: string;
+  category: RentalDocumentCategory;
+  fileName: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
+  sizeBytes: number;
+  dataUrl: string;
+  storagePath?: string;
+}
+
+export interface RentalPrivateDocumentRecord {
+  id: string;
+  bookingId: string;
+  category: RentalDocumentCategory;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  storagePath?: string;
+  dataUrl?: string;
+  createdAt?: unknown;
+}
+
+export interface RentalBookingRecord {
+  id?: string;
+  bookingId: string; // RSBR-YYYY-XXXXXX
+  lookupKey: string;
+  vehicleId: string;
+  vehicleName: string;
+  vehicleBrand: string;
+  vehicleModel: string;
+  vehicleCategory: VehicleCategory;
+  customerName: string;
+  mobile: string;
+  whatsapp: string;
+  email?: string;
+  currentAddress: string;
+  riderAge: number;
+  startDate: string;
+  startTime: string;
+  returnDate: string;
+  returnTime: string;
+  pickupLocation: string;
+  returnLocation: string;
+  billingMode: 'daily' | 'hourly';
+  durationDays: number;
+  durationHours: number;
+  drivingLicenceNumber?: string;
+  licenceFrontDocId?: string;
+  licenceBackDocId?: string;
+  additionalIdType?: string;
+  additionalIdNumber?: string;
+  additionalIdDocId?: string;
+  livePhotoDocId?: string;
+  documentStatus: string;
+  rentalCharges: number;
+  additionalCharges: number;
+  discountAmount: number;
+  offerCode?: string;
+  securityDeposit: number;
+  totalRequired: number;
+  advancePayment: number;
+  remainingAmount: number;
+  paymentStatus: PaymentStatus;
+  depositStatus: RentalDepositStatus;
+  depositCollectedAmount?: number;
+  depositRefundedAmount?: number;
+  depositRefundNote?: string;
+  bookingStatus: RentalBookingStatus;
+  agreedToRentalTerms: boolean;
+  adminNotes?: string;
+  rejectionReason?: string;
+  lockedDates: string[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface RentalBookingLookupRecord {
+  bookingId: string;
+  customerDisplayName: string;
+  vehicleName: string;
+  vehicleCategory: VehicleCategory;
+  startDate: string;
+  startTime: string;
+  returnDate: string;
+  returnTime: string;
+  pickupLocation: string;
+  returnLocation: string;
+  durationDays: number;
+  durationHours: number;
+  rentalCharges: number;
+  additionalCharges: number;
+  discountAmount: number;
+  securityDeposit: number;
+  totalRequired: number;
+  advancePayment: number;
+  remainingAmount: number;
+  paymentStatus: PaymentStatus;
+  depositStatus: RentalDepositStatus;
+  bookingStatus: RentalBookingStatus;
+  rejectionReason?: string;
+  timeline: TimelineEntry[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+// ============================================================================
+// SEPARATE ROOM BOOKING SYSTEM (COMPLETELY INDEPENDENT FROM SERVICES & RENTALS)
+// ============================================================================
+
+export type RoomCategory =
+  | 'single_room'
+  | 'double_bed_room'
+  | 'family_room'
+  | 'deluxe_room'
+  | 'ac_room'
+  | 'non_ac_room';
+
+export type RoomAvailabilityStatus = 'available' | 'unavailable' | 'maintenance';
+
+export type RoomBookingStatus =
+  | 'Booking Submitted'
+  | 'Payment Verification Pending'
+  | 'Payment Verified'
+  | 'Booking Confirmed'
+  | 'Checked In'
+  | 'Checked Out'
+  | 'Booking Rejected'
+  | 'Booking Cancelled';
+
+export interface RoomFacilities {
+  ac: boolean;
+  attachedBathroom: boolean;
+  wifi: boolean;
+  hotWater: boolean;
+  balcony: boolean;
+  parking: boolean;
+  powerBackup: boolean;
+  riverView: boolean;
+  tv: boolean;
+  extraMattress: boolean;
+}
+
+export interface RoomItem {
+  id: string;
+  slug: string;
+  name: string;
+  category: RoomCategory;
+  images: string[];
+  description: string;
+  bedDetails: string;
+  pricePerNight: number;
+  additionalCharges: number;
+  totalRooms: number;
+  maxGuestsPerRoom: number;
+  checkInTime: string;
+  checkOutTime: string;
+  location: string;
+  facilities: RoomFacilities;
+  roomRules?: string;
+  availabilityStatus: RoomAvailabilityStatus;
+  active: boolean;
+  sortOrder: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface RoomDateAllocation {
+  id: string; // `${roomId}_${YYYY-MM-DD}_u${unitNumber}` or `${roomId}_${YYYY-MM-DD}_ADMIN_BLOCK`
+  roomId: string;
+  date: string; // YYYY-MM-DD (night stayed)
+  unitNumber: number; // 1..totalRooms for bookings, 0 for admin block
+  bookingId: string; // RSRM-* or ADMIN_BLOCK
+  source: 'booking' | 'admin_block';
+  note?: string;
+  createdAt?: unknown;
+}
+
+export interface RoomBookingRecord {
+  id?: string;
+  bookingId: string; // RSRM-YYYY-XXXXXX
+  lookupKey: string;
+  roomId: string;
+  roomName: string;
+  roomCategory: RoomCategory;
+  customerName: string;
+  mobile: string;
+  checkInDate: string; // YYYY-MM-DD
+  checkOutDate: string; // YYYY-MM-DD
+  nights: number;
+  guests: number;
+  roomsBooked: number;
+  specialRequest?: string;
+  pricePerNight: number;
+  roomCharges: number;
+  additionalCharges: number;
+  discountAmount: number;
+  offerCode?: string;
+  totalAmount: number;
+  advancePayment: number;
+  remainingAmount: number;
+  payableNowAmount: number;
+  paymentOption: 'full' | 'advance';
+  paymentStatus: PaymentStatus;
+  bookingStatus: RoomBookingStatus;
+  allocatedSlotIds: string[];
+  adminNotes?: string;
+  rejectionReason?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface RoomBookingLookupRecord {
+  bookingId: string;
+  customerDisplayName: string;
+  roomName: string;
+  roomCategory: RoomCategory;
+  checkInDate: string;
+  checkOutDate: string;
+  nights: number;
+  guests: number;
+  roomsBooked: number;
+  roomCharges: number;
+  additionalCharges: number;
+  discountAmount: number;
+  totalAmount: number;
+  advancePayment: number;
+  remainingAmount: number;
+  payableNowAmount: number;
+  paymentStatus: PaymentStatus;
+  bookingStatus: RoomBookingStatus;
+  rejectionReason?: string;
+  timeline: TimelineEntry[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+

@@ -192,6 +192,66 @@ export async function compressPublicImage(file: File): Promise<string> {
   return compressImageToDataUrl(file, 1400, 0.8);
 }
 
+export function normalizeDigits(value: string): string {
+  return String(value || '').replace(/\D/g, '');
+}
+
+export function todayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const parts = dataUrl.split(',');
+  const mimeMatch = parts[0]?.match(/:(.*?);/);
+  const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+  const binary = atob(parts[1] || '');
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+export async function compressPrivateDocument(file: File): Promise<{
+  fileName: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
+  sizeBytes: number;
+  dataUrl: string;
+}> {
+  if (!(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(file.type)) {
+    throw new Error('Only JPG, PNG, WebP images or PDF files are allowed.');
+  }
+  if (file.size <= 0 || file.size > MAX_UPLOAD_BYTES) {
+    throw new Error('File size must be under 5 MB.');
+  }
+  if (file.type === 'application/pdf') {
+    if (file.size > 480 * 1024) {
+      throw new Error(
+        'PDF files must be under 480 KB, or upload a clear photo (JPG/PNG) of the document.'
+      );
+    }
+    const dataUrl = await readFileAsDataUrl(file);
+    return {
+      fileName: file.name.slice(0, 150),
+      mimeType: 'application/pdf',
+      sizeBytes: file.size,
+      dataUrl,
+    };
+  }
+  const dataUrl = await compressImageToDataUrl(file, 1100, 0.78);
+  return {
+    fileName: file.name.slice(0, 150),
+    mimeType: 'image/jpeg',
+    sizeBytes: Math.round((dataUrl.length * 3) / 4),
+    dataUrl,
+  };
+}
+
 export interface DetectedBannerImage {
   dataUrl: string;
   width: number;
