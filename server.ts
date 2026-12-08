@@ -94,8 +94,9 @@ async function startServer() {
 
   app.use(express.json({ limit: '512kb' }));
 
-  const bookingRateLimit = createRateLimiter(15 * 60 * 1000, 25);
-  const lookupRateLimit = createRateLimiter(15 * 60 * 1000, 30);
+  const bookingRateLimit = createRateLimiter(15 * 60 * 1000, 50);
+  const lookupRateLimit = createRateLimiter(15 * 60 * 1000, 60);
+  const uploadValidateRateLimit = createRateLimiter(15 * 60 * 1000, 80);
 
   // Server-side idempotency cache (10-min TTL) so repeated clicks/retries never spawn duplicate Booking IDs
   const idempotencyCache = new Map<string, { bookingId: string; expiresAt: number }>();
@@ -111,6 +112,151 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'riddhi-siddhi-yatra-club' });
+  });
+
+  // Backend upload security gate: validates file size (20 MB docs/images, 200 MB admin videos),
+  // filename extensions, MIME allowlist, and binary magic bytes to block executables/scripts/spoofed files.
+  const BLOCKED_EXTENSIONS = new Set([
+    '.exe', '.msi', '.bat', '.cmd', '.sh', '.ps1', '.js', '.mjs', '.cjs',
+    '.html', '.htm', '.svg', '.php', '.py', '.rb', '.jar', '.apk', '.dll',
+    '.scr', '.com', '.vbs', '.hta', '.pif', '.cpl',
+  ]);
+
+  app.post('/api/uploads/validate', uploadValidateRateLimit, (req, res) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== 'object') {
+        res.status(400).json({ valid: false, error: 'Invalid upload validation request.' });
+        return;
+      }
+
+      const fileName = isSafeString(body.fileName, 200) ? body.fileName.trim() : '';
+      const mimeType = isSafeString(body.mimeType, 80) ? body.mimeType.trim().toLowerCase() : '';
+      const sizeBytes = typeof body.sizeBytes === 'number' && Number.isFinite(body.sizeBytes) ? body.sizeBytes : -1;
+      const purpose =
+        body.purpose === 'public_image' || body.purpose === 'admin_video'
+          ? body.purpose
+          : 'customer_document';
+      const headerBase64 = isSafeString(body.headerBase64, 256) ? body.headerBase64.trim() : '';
+
+      if (!fileName) {
+        res.status(400).json({ valid: false, error: 'File name is missing.' });
+        return;
+      }
+
+      const lowerName = fileName.toLowerCase();
+      const dotIdx = lowerName.lastIndexOf('.');
+      const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : '';
+      if (BLOCKED_EXTENSIONS.has(ext) || lowerName.includes('.exe.') || lowerName.includes('.php.')) {
+        res.status(400).json({
+          valid: false,
+          error: 'Executable, script, and HTML files are blocked for security.',
+        });
+        return;
+      }
+
+      const maxBytes = purpose === 'admin_video' ? 200 * 1024 * 1024 : 20 * 1024 * 1024;
+      const maxLabel = purpose === 'admin_video' ? '200 MB' : '20 MB';
+      if (sizeBytes <= 0) {
+        res.status(400).json({ valid: false, error: 'Selected file appears to be empty.' });
+        return;
+      }
+      if (sizeBytes > maxBytes) {
+        res.status(400).json({
+          valid: false,
+          error: `File exceeds the maximum allowed size of ${maxLabel}.`,
+        });
+        return;
+      }
+
+      const allowedByPurpose: Record<string, Set<string>> = {
+        customer_document: new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),
+        public_image: new Set(['image/jpeg', 'image/png', 'image/webp']),
+        admin_video: new Set(['video/mp4', 'video/webm']),
+      };
+      const allowedSet = allowedByPurpose[purpose];
+      if (!allowedSet.has(mimeType)) {
+        const expected =
+          purpose === 'admin_video'
+            ? 'MP4 or WEBM video'
+            : purpose === 'public_image'
+              ? 'JPG, PNG, or WEBP image'
+              : 'PDF, JPG, PNG, or WEBP file';
+        res.status(400).json({
+          valid: false,
+          error: `Unsupported file type. Please upload a valid ${expected}.`,
+        });
+        return;
+      }
+
+      if (headerBase64) {
+        const bytes = Buffer.from(headerBase64, 'base64');
+        const asciiHead = bytes.toString('utf8', 0, Math.min(bytes.length, 32)).trimStart().toLowerCase();
+
+        // Reject executables (Windows PE MZ, Linux ELF) and scripts/HTML/SVG
+        if (
+          (bytes.length >= 2 && bytes[0] === 0x4d && bytes[1] === 0x5a) ||
+          (bytes.length >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46) ||
+          asciiHead.startsWith('#!') ||
+          asciiHead.startsWith('<html') ||
+          asciiHead.startsWith('<!doctype') ||
+          asciiHead.startsWith('<script') ||
+          asciiHead.startsWith('<svg') ||
+          asciiHead.startsWith('<?php')
+        ) {
+          res.status(400).json({
+            valid: false,
+            error: 'Blocked suspicious or executable file signature.',
+          });
+          return;
+        }
+
+        // Verify magic bytes match declared MIME type
+        let signatureValid = false;
+        if (mimeType === 'image/jpeg') {
+          signatureValid = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+        } else if (mimeType === 'image/png') {
+          signatureValid =
+            bytes.length >= 8 &&
+            bytes[0] === 0x89 &&
+            bytes[1] === 0x50 &&
+            bytes[2] === 0x4e &&
+            bytes[3] === 0x47 &&
+            bytes[4] === 0x0d &&
+            bytes[5] === 0x0a &&
+            bytes[6] === 0x1a &&
+            bytes[7] === 0x0a;
+        } else if (mimeType === 'image/webp') {
+          signatureValid =
+            bytes.length >= 12 &&
+            bytes.toString('ascii', 0, 4) === 'RIFF' &&
+            bytes.toString('ascii', 8, 12) === 'WEBP';
+        } else if (mimeType === 'application/pdf') {
+          signatureValid = bytes.length >= 5 && bytes.toString('ascii', 0, 5) === '%PDF-';
+        } else if (mimeType === 'video/mp4') {
+          signatureValid = bytes.length >= 8 && bytes.toString('ascii', 4, 8) === 'ftyp';
+        } else if (mimeType === 'video/webm') {
+          signatureValid =
+            bytes.length >= 4 &&
+            bytes[0] === 0x1a &&
+            bytes[1] === 0x45 &&
+            bytes[2] === 0xdf &&
+            bytes[3] === 0xa3;
+        }
+
+        if (!signatureValid) {
+          res.status(400).json({
+            valid: false,
+            error: 'File content does not match its file format. Please select a genuine file.',
+          });
+          return;
+        }
+      }
+
+      res.json({ valid: true, maxBytes, purpose, mimeType });
+    } catch {
+      res.status(500).json({ valid: false, error: 'Unable to validate upload right now.' });
+    }
   });
 
   // Server-side booking preparation: validates inputs, computes pricing, issues idempotent Booking ID & UPI QR
@@ -166,12 +312,18 @@ async function startServer() {
         return;
       }
 
+      const isCamping = Boolean(body.isCamping);
+      const isScooty = Boolean(body.isScooty);
       const totalGuests = adults + children;
       let subtotal = 0;
       if (pricingUnit === 'per_person') {
-        subtotal = Math.round(unitPrice * totalGuests);
+        subtotal = isCamping
+          ? Math.round(unitPrice * totalGuests * rentalDays)
+          : Math.round(unitPrice * totalGuests);
       } else if (pricingUnit === 'per_day') {
-        subtotal = Math.round(unitPrice * rentalDays * Math.max(1, adults));
+        subtotal = isScooty
+          ? Math.round(unitPrice * rentalDays)
+          : Math.round(unitPrice * rentalDays * Math.max(1, adults));
       } else if (pricingUnit === 'per_hour') {
         subtotal = Math.round(unitPrice * rentalDays);
       } else {

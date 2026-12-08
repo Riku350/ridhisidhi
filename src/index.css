@@ -12,12 +12,14 @@
     --brand-sky: #EFF6FF;
   }
 
-  html {
+  html, body {
     scroll-behavior: smooth;
     font-family: var(--font-sans);
     background-color: #F4F8FC;
     color: #0B2545;
     -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
+    max-width: 100%;
   }
 
   h1, h2, h3, .font-display {

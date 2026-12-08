@@ -56,7 +56,10 @@ import {
   DEFAULT_DEPOSIT_REFUND_POLICY,
   DEFAULT_RENTAL_TERMS,
 } from '../../lib/defaults';
-import { uploadPublicMediaWithFallback } from '../../lib/firebase';
+import {
+  getPrivateDocumentDownloadUrlAdmin,
+  uploadPublicMediaWithFallback,
+} from '../../lib/firebase';
 import { buildWhatsAppLink, compressPublicImage, formatINR, isValidImageSrc } from '../../lib/utils';
 import { SafeImage } from '../SafeImage';
 import { useToast } from '../Toast';
@@ -254,7 +257,18 @@ export function AdminBikeRentalView({
     setLoadingDocs(true);
     try {
       const docs = await fetchRentalBookingDocuments(booking.bookingId);
-      setBookingDocs(docs);
+      const resolvedDocs = await Promise.all(
+        docs.map(async (d) => {
+          if (d.dataUrl || !d.storagePath) return d;
+          try {
+            const url = await getPrivateDocumentDownloadUrlAdmin(d.storagePath);
+            return { ...d, dataUrl: url };
+          } catch {
+            return d;
+          }
+        })
+      );
+      setBookingDocs(resolvedDocs);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Could not load private customer documents.', 'error');
     } finally {
@@ -1809,11 +1823,19 @@ export function AdminBikeRentalView({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <img
-              src={previewDoc.dataUrl}
-              alt={previewDoc.fileName}
-              className="w-full max-h-[75vh] object-contain rounded-xl bg-slate-100"
-            />
+            {previewDoc.mimeType === 'application/pdf' ? (
+              <iframe
+                src={previewDoc.dataUrl}
+                title={previewDoc.fileName}
+                className="w-full h-[70vh] rounded-xl bg-white border border-slate-200"
+              />
+            ) : (
+              <img
+                src={previewDoc.dataUrl}
+                alt={previewDoc.fileName}
+                className="w-full max-h-[75vh] object-contain rounded-xl bg-slate-100"
+              />
+            )}
           </div>
         </div>
       )}

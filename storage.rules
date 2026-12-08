@@ -12,7 +12,7 @@ service firebase.storage {
 
     function isAllowedCustomerUpload() {
       return request.resource.size > 0
-        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.size <= 20 * 1024 * 1024
         && (
           request.resource.contentType.matches('image/(jpeg|png|webp)')
           || request.resource.contentType == 'application/pdf'
@@ -24,20 +24,30 @@ service firebase.storage {
       allow read, write: if false;
     }
 
-    // Private customer documents: Write-only for booking upload, strictly Admin-only read/delete
+    // Private customer documents: Write-only for booking upload (up to 20 MB), strictly Admin-only read/delete
     match /private-documents/{bookingId}/{fileName} {
       allow read, delete: if isVerifiedAdmin();
       allow create: if isAllowedCustomerUpload()
-        && bookingId.matches('^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$');
+        && bookingId.matches('^(RSSC|RSBR|RSRM)-[0-9]{4}-[A-Z0-9]{5,10}$');
       allow update: if false;
     }
 
-    // Public website & gallery media: Public read, Admin-only write
+    // Public website & gallery media: Public read, Admin-only write (up to 20 MB)
     match /public-media/{allMedia=**} {
       allow read: if true;
       allow write: if isVerifiedAdmin()
-        && request.resource.size <= 8 * 1024 * 1024
+        && request.resource.size > 0
+        && request.resource.size <= 20 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    // Public homepage looping background videos: Public read, Admin-only write (up to 200 MB)
+    match /public-videos/{allVideos=**} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin()
+        && request.resource.size > 0
+        && request.resource.size <= 200 * 1024 * 1024
+        && request.resource.contentType.matches('video/(mp4|webm)');
     }
   }
 }

@@ -22,6 +22,9 @@ export const ASSET_IMAGES = {
   roomDeluxe: '/src/assets/images/room_deluxe_ganga_view_1796735202348.jpg',
   roomFamily: '/src/assets/images/room_family_suite_1796735202553.jpg',
   roomSingle: '/src/assets/images/room_cozy_single_1796735203589.jpg',
+  bungeeHero: '/src/assets/images/bungee_jump_hero_rishikesh_1796739264439.jpg',
+  valleyRopeJump: '/src/assets/images/valley_rope_jump_rishikesh_1796739265492.jpg',
+  flyingFox: '/src/assets/images/flying_fox_adventure_rishikesh_1796739265012.jpg',
 } as const;
 
 export const DEFAULT_SETTINGS: WebsiteSettings = {

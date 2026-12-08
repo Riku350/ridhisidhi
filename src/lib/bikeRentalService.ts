@@ -311,14 +311,18 @@ export async function submitBikeRentalBooking(
     input.livePhotoDoc,
   ]) {
     if (!d) continue;
-    let storagePath = '';
-    try {
-      const blob = dataUrlToBlob(d.dataUrl);
-      storagePath = await uploadPrivateDocToStorageIfEnabled(blob, bookingId, d.docId, d.mimeType);
-    } catch {
-      storagePath = '';
+    let storagePath = d.storagePath || '';
+    const uploadSource: Blob | null = d.rawFile || (d.dataUrl ? dataUrlToBlob(d.dataUrl) : null);
+    if (!storagePath && uploadSource) {
+      storagePath = await uploadPrivateDocToStorageIfEnabled(uploadSource, bookingId, d.docId, d.mimeType);
     }
-    uploadedDocs.push({ ...d, storagePath });
+    const safeDataUrl = d.dataUrl ? d.dataUrl.slice(0, 699000) : undefined;
+    if (!storagePath && !safeDataUrl) {
+      throw new Error(
+        `Could not upload "${d.fileName}" to secure document storage. Please retry or upload a JPG/PNG photo of the document.`
+      );
+    }
+    uploadedDocs.push({ ...d, dataUrl: safeDataUrl, storagePath: storagePath || undefined });
   }
 
   const batch = writeBatch(db);
@@ -387,10 +391,10 @@ export async function submitBikeRentalBooking(
       category: docItem.category,
       fileName: docItem.fileName.slice(0, 160),
       mimeType: docItem.mimeType,
-      sizeBytes: docItem.sizeBytes,
-      dataUrl: docItem.dataUrl.slice(0, 699000),
+      sizeBytes: Math.max(1, Math.min(20971520, docItem.sizeBytes)),
       createdAt: serverTimestamp(),
     };
+    if (docItem.dataUrl) privatePayload.dataUrl = docItem.dataUrl.slice(0, 699000);
     if (docItem.storagePath) privatePayload.storagePath = docItem.storagePath;
     batch.set(doc(db, 'rental_private_documents', docItem.docId), privatePayload);
   }
@@ -458,12 +462,23 @@ export async function submitBikeRentalBooking(
   try {
     await batch.commit();
   } catch (err) {
-    // If a date lock already existed (concurrent booking), Firestore denies the batch atomically
-    const msg = err instanceof Error ? err.message : '';
-    if (msg.toLowerCase().includes('permission')) {
-      throw new Error(
-        'One or more selected dates were just booked by another rider. Please refresh and choose different dates or another vehicle.'
+    console.error('Bike rental booking commit failed:', err);
+    // Verify whether an actual date lock collision happened rather than masking a real validation error
+    try {
+      const lockChecks = await Promise.all(
+        prepared.lockedDates
+          .slice(0, 8)
+          .map((dateStr) => getDoc(doc(db, 'rental_date_locks', `${vehicle.id}_${dateStr}`)))
       );
+      if (lockChecks.some((snap) => snap.exists())) {
+        throw new Error(
+          'One or more selected dates were just booked by another rider. Please refresh and choose different dates or another vehicle.'
+        );
+      }
+    } catch (checkErr) {
+      if (checkErr instanceof Error && checkErr.message.includes('just booked')) {
+        throw checkErr;
+      }
     }
     handleFirestoreError(err, OperationType.WRITE, `rental_bookings/${bookingId}`);
   }
@@ -810,3 +825,15 @@ export async function adminUpdateRentalBooking(params: {
     handleFirestoreError(err, OperationType.UPDATE, `rental_bookings/${booking.bookingId}`);
   }
 }
+
+export async function fetchAllRentalPrivateDocumentsAdmin(): Promise<RentalPrivateDocumentRecord[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'rental_private_documents'), orderBy('createdAt', 'desc'), limit(200))
+    );
+    return snap.docs.map((d) => ({ ...(d.data() as RentalPrivateDocumentRecord), id: d.id }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'rental_private_documents');
+  }
+}
+

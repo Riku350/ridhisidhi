@@ -35,8 +35,10 @@ import {
   submitRoomBooking,
   type PreparedRoomBookingResult,
 } from '../../lib/roomService';
+import { formatUserFriendlyError } from '../../lib/firebase';
 import { printRoomBookingPdf } from '../../lib/roomBookingPdf';
 import { formatINR, normalizeDigits, todayIsoDate as todayIso } from '../../lib/utils';
+import { PremiumPaymentView } from '../PremiumPaymentView';
 import { WhatsAppAppSelectorModal } from '../bikeRental/WhatsAppAppSelectorModal';
 
 interface RoomBookingFlowProps {
@@ -268,7 +270,7 @@ export function RoomBookingFlow({
       setStep('payment');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to lock room availability right now.');
+      setError(formatUserFriendlyError(err, 'Unable to lock room availability right now.'));
     } finally {
       setLoading(false);
     }
@@ -296,7 +298,7 @@ export function RoomBookingFlow({
       window.scrollTo({ top: 0, behavior: 'smooth' });
       await onBookingCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to submit room booking. Please try again.');
+      setError(formatUserFriendlyError(err, 'Unable to submit room booking. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -571,6 +573,7 @@ export function RoomBookingFlow({
           {/* RIGHT: Ultra-Short Fast Room Booking Form */}
           <div className="lg:col-span-5 lg:sticky lg:top-24">
             <form
+              noValidate
               onSubmit={handleProceedToPayment}
               className="bg-white rounded-3xl border border-slate-200 shadow-lg overflow-hidden"
             >
@@ -875,227 +878,54 @@ export function RoomBookingFlow({
       )}
 
       {/* =================================================================== */}
-      {/* STEP 2: UPI QR PAYMENT & "I HAVE PAID" BUTTON                       */}
+      {/* STEP 2 & STEP 3: ANIMATED PREMIUM PAYMENT & CONFIRMATION VIEW       */}
       {/* =================================================================== */}
-      {step === 'payment' && prepared && (
-        <div className="max-w-2xl mx-auto bg-white rounded-3xl border border-slate-200 shadow-xl overflow-hidden">
-          <div className="bg-[#0B2545] text-white p-6 text-center">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F5B700]/20 text-[#F5B700] text-[11px] font-bold uppercase tracking-wider">
-              <QrCode className="w-3.5 h-3.5" />
-              Scan & Pay via Any UPI App
-            </span>
-            <h2 className="font-display text-2xl font-extrabold mt-2">
-              Pay {formatINR(prepared.payableNowAmount)}
-            </h2>
-            <p className="text-xs text-blue-100 mt-1">
-              Booking ID: <strong className="text-white">{prepared.bookingId}</strong> • {room.name}
-            </p>
-          </div>
+      {(step === 'payment' || step === 'success') && prepared && (
+        <div className="max-w-2xl mx-auto space-y-4">
+          <PremiumPaymentView
+            bookingId={submittedBookingId || prepared.bookingId}
+            customerName={customerName.trim()}
+            serviceTitle={room.name}
+            subTitle={`${roomsBooked} Room${roomsBooked > 1 ? 's' : ''} • ${guests} Guest${guests > 1 ? 's' : ''} • ${prepared.nights} Night${prepared.nights > 1 ? 's' : ''}`}
+            dateSummary={`${checkInDate} → ${checkOutDate}`}
+            totalAmount={prepared.totalAmount}
+            payableNowAmount={prepared.payableNowAmount}
+            remainingAmount={prepared.remainingAmount}
+            upiId={settings.upiId}
+            upiDisplayName={settings.upiDisplayName}
+            qrDataUrl={prepared.qrDataUrl}
+            customQrImageUrl={settings.customQrImageUrl}
+            paymentInstructions={settings.paymentInstructions}
+            isInquiryOnly={prepared.payableNowAmount <= 0}
+            submitting={submitting}
+            submitted={step === 'success'}
+            error={error}
+            onBack={step === 'payment' ? () => setStep('form') : undefined}
+            onConfirmPaid={() => void handleConfirmPaid()}
+            onDownloadPdf={handleDownloadPdf}
+            onDone={() => onGoToTrack(submittedBookingId || prepared.bookingId)}
+            doneLabel="Track My Booking"
+          />
 
-          <div className="p-6 sm:p-8 space-y-6">
-            {error && (
-              <div className="rounded-2xl bg-rose-50 border border-rose-200 p-4 text-xs font-semibold text-rose-800 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            {/* Compact Summary */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-2xl bg-[#F4F8FC] border border-blue-100 p-4 text-xs">
-              <div>
-                <p className="text-slate-500">Guest</p>
-                <p className="font-bold text-[#0B2545] mt-0.5 truncate">{customerName}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Check-in</p>
-                <p className="font-bold text-[#0B2545] mt-0.5">{checkInDate}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Check-out</p>
-                <p className="font-bold text-[#0B2545] mt-0.5">{checkOutDate}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Rooms / Guests</p>
-                <p className="font-bold text-[#0B2545] mt-0.5">
-                  {roomsBooked} Rm • {guests} Guests
-                </p>
-              </div>
-            </div>
-
-            {/* Dynamic UPI QR or Custom QR */}
-            <div className="flex flex-col items-center text-center space-y-3">
-              {prepared.qrDataUrl ? (
-                <div className="p-4 rounded-3xl bg-white border-2 border-[#0B2545] shadow-md">
-                  <img
-                    src={prepared.qrDataUrl}
-                    alt={`UPI QR code for ${formatINR(prepared.payableNowAmount)}`}
-                    className="w-56 h-56 sm:w-64 sm:h-64 object-contain"
-                  />
-                </div>
-              ) : settings.customQrImageUrl ? (
-                <div className="p-4 rounded-3xl bg-white border-2 border-[#0B2545] shadow-md">
-                  <img
-                    src={settings.customQrImageUrl}
-                    alt="Official UPI Payment QR"
-                    className="w-56 h-56 sm:w-64 sm:h-64 object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="w-full rounded-2xl bg-amber-50 border border-amber-200 p-5 text-sm text-amber-950">
-                  <p className="font-bold">Direct UPI ID is not configured yet in Admin Settings.</p>
-                  <p className="text-xs mt-1">
-                    You can still tap <strong>&ldquo;I HAVE PAID&rdquo;</strong> below to submit your room reservation request and coordinate payment directly with our Rishikesh desk on WhatsApp (+91 {settings.whatsappNumber}).
-                  </p>
-                </div>
-              )}
-
-              {settings.upiId && (
-                <p className="text-xs font-bold text-[#0B2545]">
-                  UPI ID: <span className="font-mono bg-slate-100 px-2.5 py-1 rounded-lg">{settings.upiId}</span>
-                </p>
-              )}
-
-              <p className="text-xs text-slate-600 max-w-md leading-relaxed">
-                {settings.paymentInstructions ||
-                  'Scan using Google Pay, PhonePe, Paytm, or any UPI app. Once completed, tap "I HAVE PAID" below so our admin can verify your payment.'}
-              </p>
-            </div>
-
-            {/* Manual Verification Notice */}
-            <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-950 flex items-start gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-[#0B2545] shrink-0 mt-0.5" />
-              <span>
-                <strong>Manual Payment Verification:</strong> Clicking <strong>&ldquo;I HAVE PAID&rdquo;</strong> submits your room booking with status <strong>Payment Verification Pending</strong>. Your room is officially confirmed only after our Rishikesh admin verifies the payment in our bank/UPI account.
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void handleConfirmPaid()}
-              disabled={submitting}
-              className="w-full py-4 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-display font-extrabold text-base shadow-lg transition-all flex items-center justify-center gap-2.5 cursor-pointer"
-            >
-              {submitting ? (
-                <>
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                  Submitting Payment Verification Request...
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-5 h-5" />
-                  I HAVE PAID ({formatINR(prepared.payableNowAmount)})
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* =================================================================== */}
-      {/* STEP 3: BOOKING SUCCESS + WHATSAPP TWO-APP SELECTOR + ROOM PDF      */}
-      {/* =================================================================== */}
-      {step === 'success' && prepared && (
-        <div className="max-w-2xl mx-auto bg-white rounded-3xl border border-slate-200 shadow-xl overflow-hidden">
-          <div className="bg-gradient-to-br from-[#0B2545] via-[#133A6B] to-[#0B2545] text-white p-7 text-center">
-            <div className="w-16 h-16 rounded-2xl bg-emerald-500 text-white flex items-center justify-center mx-auto shadow-lg">
-              <Sparkles className="w-8 h-8" />
-            </div>
-            <h2 className="font-display text-2xl sm:text-3xl font-extrabold mt-4">
-              Thank You! Room Booking Submitted
-            </h2>
-            <p className="text-sm text-blue-100 mt-1.5 max-w-md mx-auto">
-              Your payment confirmation request has been submitted. Our Rishikesh team will manually verify your payment and confirm your stay.
-            </p>
-
-            <div className="mt-5 inline-flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-white/10 border border-white/20">
-              <span className="text-xs uppercase tracking-wider text-[#F5B700] font-bold">
-                Booking ID
-              </span>
-              <span className="font-mono text-base sm:text-lg font-extrabold tracking-wider">
-                {submittedBookingId || prepared.bookingId}
-              </span>
-              <button
-                type="button"
-                onClick={() => void handleCopyBookingId()}
-                className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
-                aria-label="Copy Room Booking ID"
-              >
-                {copiedId ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          <div className="p-6 sm:p-8 space-y-5">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-2xl bg-[#F4F8FC] border border-blue-100 p-4 text-xs">
-              <div>
-                <p className="text-slate-500">Room</p>
-                <p className="font-bold text-[#0B2545] mt-0.5">{room.name}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Stay Dates</p>
-                <p className="font-bold text-[#0B2545] mt-0.5">
-                  {checkInDate} → {checkOutDate}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500">Total Amount</p>
-                <p className="font-bold text-[#0B2545] mt-0.5">{formatINR(prepared.totalAmount)}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Paid / Advance</p>
-                <p className="font-bold text-emerald-700 mt-0.5">{formatINR(prepared.payableNowAmount)}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Remaining</p>
-                <p className="font-bold text-amber-800 mt-0.5">{formatINR(prepared.remainingAmount)}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Payment Status</p>
-                <p className="font-bold text-amber-700 mt-0.5">Verification Pending</p>
-              </div>
-            </div>
-
-            {/* Action Buttons: WhatsApp Selector + Download PDF + Track */}
-            <div className="space-y-3">
+          {step === 'success' && (
+            <div className="flex flex-col sm:flex-row gap-3">
               <button
                 type="button"
                 onClick={() => setShowWhatsAppModal(true)}
-                className="w-full py-3.5 px-5 rounded-2xl bg-[#25D366] hover:bg-[#1fb959] text-white font-display font-extrabold text-sm sm:text-base shadow-md flex items-center justify-center gap-2.5 cursor-pointer"
+                className="flex-1 py-3.5 px-5 rounded-2xl bg-[#25D366] hover:bg-[#1fb959] text-white font-display font-extrabold text-sm sm:text-base shadow-md flex items-center justify-center gap-2.5 cursor-pointer"
               >
                 <MessageCircle className="w-5 h-5" />
                 WhatsApp / WhatsApp Business par Details Bhejein
               </button>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={handleDownloadPdf}
-                  className="py-3 px-4 rounded-2xl bg-[#0B2545] hover:bg-[#133A6B] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Download className="w-4 h-4 text-[#F5B700]" />
-                  Download Room Booking PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onGoToTrack(submittedBookingId || prepared.bookingId)}
-                  className="py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-[#0B2545] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  Track Booking Status
-                </button>
-              </div>
-            </div>
-
-            <div className="text-center pt-2">
               <button
                 type="button"
                 onClick={onBack}
-                className="text-xs font-bold text-slate-500 hover:text-[#0B2545] underline underline-offset-4 cursor-pointer"
+                className="py-3.5 px-5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-[#0B2545] font-bold text-sm cursor-pointer"
               >
-                Browse More Rooms in Rishikesh
+                Browse More Rooms
               </button>
             </div>
-          </div>
+          )}
         </div>
       )}
 

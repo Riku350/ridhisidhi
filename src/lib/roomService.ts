@@ -492,11 +492,23 @@ export async function submitRoomBooking(input: SubmitRoomBookingInput): Promise<
   try {
     await batch.commit();
   } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
-    if (msg.includes('permission') || msg.includes('PERMISSION_DENIED') || msg.includes('ALREADY_EXISTS')) {
-      throw new Error(
-        'One or more rooms for these dates were just booked by another guest. Please refresh availability and select another room or date.',
+    console.error('Room booking commit failed:', err);
+    // Check whether an actual slot allocation conflict occurred rather than masking validation errors
+    try {
+      const checks = await Promise.all(
+        prepared.allocatedSlots
+          .slice(0, 8)
+          .map((slot) => getDoc(doc(db, 'room_date_allocations', slot.id)))
       );
+      if (checks.some((snap) => snap.exists())) {
+        throw new Error(
+          'One or more rooms for these dates were just booked by another guest. Please refresh availability and select another room or date.'
+        );
+      }
+    } catch (checkErr) {
+      if (checkErr instanceof Error && checkErr.message.includes('just booked')) {
+        throw checkErr;
+      }
     }
     throw err;
   }

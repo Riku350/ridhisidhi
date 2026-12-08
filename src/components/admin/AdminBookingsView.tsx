@@ -31,6 +31,7 @@ import {
   fetchBookingParticipantsAdmin,
   fetchPrivateDocumentAdmin,
 } from '../../lib/firestoreService';
+import { getPrivateDocumentDownloadUrlAdmin } from '../../lib/firebase';
 import {
   exportBookingsCsv,
   exportBookingsReportPdf,
@@ -40,8 +41,16 @@ import {
 import { generateBrandPdf, PDF_TEMPLATE_OPTIONS } from '../../lib/pdfTemplates';
 import { useToast } from '../Toast';
 
+const TRAVEL_REQUEST_SERVICE_IDS = new Set([
+  'train-ticket',
+  'flight-ticket',
+  'bus-ticket',
+  'local-guide',
+  'local-travel',
+]);
+
 interface AdminBookingsViewProps {
-  mode: 'bookings' | 'reports';
+  mode: 'bookings' | 'reports' | 'travel_requests';
   bookings: BookingRecord[];
   payments: PaymentRecord[];
   logs: BookingStatusLog[];
@@ -168,6 +177,15 @@ export function AdminBookingsView({
         }
       }
 
+      if (mode === 'travel_requests') {
+        const svc = services.find((s) => s.id === b.serviceId);
+        const isTravel =
+          TRAVEL_REQUEST_SERVICE_IDS.has(b.serviceId) ||
+          svc?.category === 'transport' ||
+          /train|flight|bus|guide|travel/i.test(b.serviceName);
+        if (!isTravel) return false;
+      }
+
       if (filterService !== 'all' && b.serviceId !== filterService) return false;
       if (filterDate && b.bookingDate !== filterDate) return false;
       if (filterStatus !== 'all') {
@@ -238,7 +256,12 @@ export function AdminBookingsView({
         notify('Document record not found.', 'error');
         return;
       }
-      setViewingDoc(docRecord);
+      if (!docRecord.dataUrl && docRecord.storagePath) {
+        const signedUrl = await getPrivateDocumentDownloadUrlAdmin(docRecord.storagePath);
+        setViewingDoc({ ...docRecord, dataUrl: signedUrl });
+      } else {
+        setViewingDoc(docRecord);
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to load restricted document.', 'error');
     } finally {
@@ -1203,13 +1226,27 @@ export function AdminBookingsView({
                   Restricted Admin View • {viewingDoc.category} • {viewingDoc.bookingId}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setViewingDoc(null)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                {viewingDoc.dataUrl && (
+                  <a
+                    href={viewingDoc.dataUrl}
+                    download={viewingDoc.fileName}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#F5B700] text-[#0B2545] text-xs font-bold hover:bg-[#ffca2c]"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setViewingDoc(null)}
+                  className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
             <div className="p-4 bg-[#071B33] flex items-center justify-center max-h-[75vh] overflow-auto">
               {viewingDoc.mimeType === 'application/pdf' && viewingDoc.dataUrl ? (

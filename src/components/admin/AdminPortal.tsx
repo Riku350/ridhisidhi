@@ -2,23 +2,31 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ArrowLeft,
+  ArrowRight,
   BarChart3,
   BedDouble,
   BellRing,
   Bike,
   Briefcase,
   CalendarCheck2,
+  CheckCircle2,
+  Film,
+  FolderLock,
   Image as ImageIcon,
   Layers,
+  LayoutDashboard,
   Loader2,
   Lock,
   LogOut,
   Menu,
+  Mountain,
+  Plane,
   RefreshCw,
   Settings,
   ShieldAlert,
   ShieldCheck,
   Tag,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -28,40 +36,59 @@ import {
   signInAdminWithGoogle,
   signOutAdmin,
 } from '../../lib/firebase';
-import { fetchAdminBookingsAndPayments } from '../../lib/firestoreService';
+import {
+  fetchAdminBookingsAndPayments,
+  fetchAdminHeroVideos,
+} from '../../lib/firestoreService';
+import { fetchAdminRoomData } from '../../lib/roomService';
+import { fetchAdminBikeRentalData } from '../../lib/bikeRentalService';
 import type {
   BookingRecord,
   BookingStatusLog,
   GalleryPhoto,
   HeroBanner,
+  HeroVideo,
   Offer,
   PaymentRecord,
+  RentalBookingRecord,
+  RoomBookingRecord,
   ServiceItem,
   ServicePackage,
   WebsiteSettings,
 } from '../../types/models';
+import { formatINR } from '../../lib/utils';
 import { AdminBookingsView } from './AdminBookingsView';
 import { AdminBikeRentalView } from './AdminBikeRentalView';
 import { AdminRoomManagementView } from './AdminRoomManagementView';
 import { AdminCatalogView } from './AdminCatalogView';
 import { AdminSiteAndGalleryView } from './AdminSiteAndGalleryView';
 import { AdminBannerManager } from './AdminBannerManager';
+import { AdminVideoManager } from './AdminVideoManager';
+import { AdminCustomerDocumentsView } from './AdminCustomerDocumentsView';
+import { AdminPaymentVerificationView } from './AdminPaymentVerificationView';
+import { AdminBungeeManagementView, isBungeeBooking } from './AdminBungeeManagementView';
 import { useToast } from '../Toast';
 
 type AdminTab =
+  | 'dashboard'
   | 'bookings'
-  | 'rooms'
-  | 'bike_rental'
-  | 'banners'
+  | 'payments'
   | 'services'
-  | 'offers'
-  | 'settings'
+  | 'bungee'
+  | 'bike_rental'
+  | 'rooms'
+  | 'travel_requests'
+  | 'banners'
+  | 'videos'
   | 'gallery'
-  | 'reports';
+  | 'documents'
+  | 'reports'
+  | 'settings';
 
 interface AdminPortalProps {
   settings: WebsiteSettings;
   banners: HeroBanner[];
+  heroVideos: HeroVideo[];
   services: ServiceItem[];
   packages: ServicePackage[];
   offers: Offer[];
@@ -70,12 +97,14 @@ interface AdminPortalProps {
   onRefreshSite: () => Promise<void>;
   onRefreshRentals: () => Promise<void>;
   onRefreshRooms: () => Promise<void>;
+  onRefreshBungee: () => Promise<void>;
   onExitAdmin: () => void;
 }
 
 export function AdminPortal({
   settings,
   banners,
+  heroVideos,
   services,
   packages,
   offers,
@@ -84,6 +113,7 @@ export function AdminPortal({
   onRefreshSite,
   onRefreshRentals,
   onRefreshRooms,
+  onRefreshBungee,
   onExitAdmin,
 }: AdminPortalProps) {
   const { notify } = useToast();
@@ -92,7 +122,8 @@ export function AdminPortal({
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('bookings');
+  const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
+  const [catalogSubTab, setCatalogSubTab] = useState<'services' | 'offers'>('services');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [bookingFilterNonce, setBookingFilterNonce] = useState<{ status: string; tick: number }>({
     status: 'all',
@@ -102,9 +133,10 @@ export function AdminPortal({
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [logs, setLogs] = useState<BookingStatusLog[]>([]);
+  const [roomBookings, setRoomBookings] = useState<RoomBookingRecord[]>([]);
+  const [rentalBookings, setRentalBookings] = useState<RentalBookingRecord[]>([]);
+  const [adminHeroVideos, setAdminHeroVideos] = useState<HeroVideo[]>(heroVideos);
   const [loadingData, setLoadingData] = useState(false);
-  const [pendingBikeCount, setPendingBikeCount] = useState(0);
-  const [pendingRoomCount, setPendingRoomCount] = useState(0);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (currentUser) => {
@@ -120,10 +152,23 @@ export function AdminPortal({
     if (!authorized) return;
     setLoadingData(true);
     try {
-      const res = await fetchAdminBookingsAndPayments();
-      setBookings(res.bookings);
-      setPayments(res.payments);
-      setLogs(res.logs);
+      const [serviceRes, roomRes, bikeRes, videoRes] = await Promise.all([
+        fetchAdminBookingsAndPayments(),
+        fetchAdminRoomData().catch(() => ({ rooms: [], bookings: [], allocations: [] })),
+        fetchAdminBikeRentalData().catch(() => ({
+          vehicles: [],
+          privateMap: {},
+          bookings: [],
+          dateLocks: [],
+        })),
+        fetchAdminHeroVideos().catch(() => heroVideos),
+      ]);
+      setBookings(serviceRes.bookings);
+      setPayments(serviceRes.payments);
+      setLogs(serviceRes.logs);
+      setRoomBookings(roomRes.bookings);
+      setRentalBookings(bikeRes.bookings);
+      setAdminHeroVideos(videoRes);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to load admin records.', 'error');
     } finally {
@@ -137,9 +182,53 @@ export function AdminPortal({
     }
   }, [authReady, authorized, loadAdminData]);
 
-  const pendingPaymentCount = useMemo(
+  const pendingServicePayments = useMemo(
     () => bookings.filter((b) => b.paymentStatus === 'Payment Verification Pending').length,
     [bookings]
+  );
+  const pendingRoomPayments = useMemo(
+    () => roomBookings.filter((b) => b.paymentStatus === 'Payment Verification Pending').length,
+    [roomBookings]
+  );
+  const pendingBikePayments = useMemo(
+    () => rentalBookings.filter((b) => b.paymentStatus === 'Payment Verification Pending').length,
+    [rentalBookings]
+  );
+  const pendingBungeePayments = useMemo(
+    () =>
+      bookings.filter(
+        (b) => isBungeeBooking(b) && b.paymentStatus === 'Payment Verification Pending'
+      ).length,
+    [bookings]
+  );
+  const totalPendingPayments = pendingServicePayments + pendingRoomPayments + pendingBikePayments;
+
+  const travelRequestsCount = useMemo(
+    () =>
+      bookings.filter((b) =>
+        ['train-ticket', 'flight-ticket', 'bus-ticket', 'local-guide', 'local-travel'].includes(
+          b.serviceId
+        )
+      ).length,
+    [bookings]
+  );
+
+  const verifiedRevenueTotal = useMemo(() => {
+    const svc = bookings
+      .filter((b) => b.paymentStatus === 'Payment Verified')
+      .reduce((sum, b) => sum + (b.payableNowAmount || 0), 0);
+    const rms = roomBookings
+      .filter((b) => b.paymentStatus === 'Payment Verified')
+      .reduce((sum, b) => sum + (b.payableNowAmount || 0), 0);
+    const bikes = rentalBookings
+      .filter((b) => b.paymentStatus === 'Payment Verified')
+      .reduce((sum, b) => sum + (b.advancePayment > 0 ? b.advancePayment : b.rentalCharges || 0), 0);
+    return svc + rms + bikes;
+  }, [bookings, roomBookings, rentalBookings]);
+
+  const activeVideosCount = useMemo(
+    () => heroVideos.filter((v) => v.active && Boolean(v.videoUrl)).length,
+    [heroVideos]
   );
 
   const handleGoogleSignIn = async () => {
@@ -160,12 +249,13 @@ export function AdminPortal({
     setBookings([]);
     setPayments([]);
     setLogs([]);
+    setRoomBookings([]);
+    setRentalBookings([]);
     notify('Signed out of Admin Portal.', 'info');
   };
 
-  const openPendingPayments = () => {
-    setActiveTab('bookings');
-    setBookingFilterNonce({ status: 'Payment Verification Pending', tick: Date.now() });
+  const openPaymentVerificationQueue = () => {
+    setActiveTab('payments');
     setMobileDrawerOpen(false);
   };
 
@@ -257,40 +347,66 @@ export function AdminPortal({
     );
   }
 
+  // 14 Dedicated Responsive Admin Sections
   const navItems: {
     id: AdminTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
   }[] = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     {
       id: 'bookings',
-      label: 'Dashboard & Bookings',
+      label: 'Bookings',
       icon: CalendarCheck2,
-      badge: pendingPaymentCount > 0 ? pendingPaymentCount : undefined,
+      badge: pendingServicePayments > 0 ? pendingServicePayments : undefined,
     },
     {
-      id: 'rooms',
-      label: 'Room Booking Manager',
-      icon: BedDouble,
-      badge: pendingRoomCount > 0 ? pendingRoomCount : undefined,
+      id: 'payments',
+      label: 'Payment Verification',
+      icon: Wallet,
+      badge: totalPendingPayments > 0 ? totalPendingPayments : undefined,
+    },
+    { id: 'services', label: 'Adventure Services', icon: Briefcase },
+    {
+      id: 'bungee',
+      label: 'Bungee Jumping',
+      icon: Mountain,
+      badge: pendingBungeePayments > 0 ? pendingBungeePayments : undefined,
     },
     {
       id: 'bike_rental',
       label: 'Bike & Scooty Rental',
       icon: Bike,
-      badge: pendingBikeCount > 0 ? pendingBikeCount : undefined,
+      badge: pendingBikePayments > 0 ? pendingBikePayments : undefined,
     },
-    { id: 'banners', label: 'Banner Manager', icon: Layers },
-    { id: 'services', label: 'Services & Packages', icon: Briefcase },
-    { id: 'offers', label: 'Offers & Discounts', icon: Tag },
-    { id: 'settings', label: 'Website & UPI Settings', icon: Settings },
-    { id: 'gallery', label: 'Gallery Manager', icon: ImageIcon },
-    { id: 'reports', label: 'Reports & Audit Logs', icon: BarChart3 },
+    {
+      id: 'rooms',
+      label: 'Room Management',
+      icon: BedDouble,
+      badge: pendingRoomPayments > 0 ? pendingRoomPayments : undefined,
+    },
+    {
+      id: 'travel_requests',
+      label: 'Travel Requests',
+      icon: Plane,
+      badge: travelRequestsCount > 0 ? travelRequestsCount : undefined,
+    },
+    { id: 'banners', label: 'Banner Management', icon: Layers },
+    {
+      id: 'videos',
+      label: 'Video Management',
+      icon: Film,
+      badge: activeVideosCount > 0 ? activeVideosCount : undefined,
+    },
+    { id: 'gallery', label: 'Gallery Management', icon: ImageIcon },
+    { id: 'documents', label: 'Customer Documents', icon: FolderLock },
+    { id: 'reports', label: 'PDF Reports', icon: BarChart3 },
+    { id: 'settings', label: 'Website Settings', icon: Settings },
   ];
 
   const renderNavLinks = (onSelect?: () => void) => (
-    <nav className="p-3 flex flex-col gap-1 flex-1">
+    <nav className="p-3 flex flex-col gap-1 flex-1 overflow-y-auto">
       {navItems.map((item) => {
         const Icon = item.icon;
         const active = activeTab === item.id;
@@ -302,7 +418,7 @@ export function AdminPortal({
               setActiveTab(item.id);
               onSelect?.();
             }}
-            className={`flex items-center justify-between gap-2.5 min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
+            className={`flex items-center justify-between gap-2.5 min-h-[42px] px-3.5 py-2 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
               active
                 ? 'bg-[#F5B700] text-[#0B2545] shadow-xs'
                 : 'text-slate-200 hover:bg-white/10 hover:text-white'
@@ -330,8 +446,8 @@ export function AdminPortal({
   return (
     <div className="min-h-screen bg-[#F4F8FC] flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-68 bg-[#071B33] text-slate-200 shrink-0 flex-col border-r border-white/10">
-        <div className="p-5 border-b border-white/10">
+      <aside className="hidden lg:flex lg:w-68 bg-[#071B33] text-slate-200 shrink-0 flex-col border-r border-white/10 lg:sticky lg:top-0 lg:h-screen">
+        <div className="p-5 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2.5">
             <span className="w-9 h-9 rounded-xl bg-[#F5B700] text-[#0B2545] font-display font-extrabold text-sm flex items-center justify-center shrink-0">
               RS
@@ -350,7 +466,7 @@ export function AdminPortal({
 
         {renderNavLinks()}
 
-        <div className="p-3 border-t border-white/10 flex flex-col gap-1.5">
+        <div className="p-3 border-t border-white/10 flex flex-col gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onExitAdmin}
@@ -380,21 +496,23 @@ export function AdminPortal({
             className="w-72 max-w-[85vw] bg-[#071B33] text-white h-full flex flex-col shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-4 border-b border-white/10 flex items-center justify-between">
-              <div>
-                <p className="font-display text-sm font-bold text-white">{settings.businessName}</p>
+            <div className="p-4 border-b border-white/10 flex items-center justify-between shrink-0">
+              <div className="min-w-0">
+                <p className="font-display text-sm font-bold text-white truncate">
+                  {settings.businessName}
+                </p>
                 <p className="text-[11px] text-[#F5B700] truncate">{user?.email}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileDrawerOpen(false)}
-                className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center text-white cursor-pointer"
+                className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center text-white cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
             {renderNavLinks(() => setMobileDrawerOpen(false))}
-            <div className="p-3 border-t border-white/10 flex flex-col gap-1.5">
+            <div className="p-3 border-t border-white/10 flex flex-col gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={onExitAdmin}
@@ -428,7 +546,7 @@ export function AdminPortal({
             </button>
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Admin Dashboard
+                Admin Control Center
               </p>
               <h1 className="font-display text-base sm:text-lg font-bold text-[#0B2545] truncate">
                 {navItems.find((i) => i.id === activeTab)?.label}
@@ -437,14 +555,14 @@ export function AdminPortal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {pendingPaymentCount > 0 && (
+            {totalPendingPayments > 0 && (
               <button
                 type="button"
-                onClick={openPendingPayments}
+                onClick={openPaymentVerificationQueue}
                 className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold hover:bg-amber-200 transition cursor-pointer"
               >
                 <BellRing className="w-3.5 h-3.5 text-amber-700" />
-                <span className="tabular-nums">{pendingPaymentCount}</span>
+                <span className="tabular-nums">{totalPendingPayments}</span>
                 <span className="hidden sm:inline">Pending Payments</span>
               </button>
             )}
@@ -463,8 +581,8 @@ export function AdminPortal({
         </header>
 
         <main className="p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
-          {/* Payment Verification Alert Banner whenever new "I HAVE PAID" requests wait */}
-          {pendingPaymentCount > 0 && (
+          {/* Global Pending UPI Alert Banner */}
+          {totalPendingPayments > 0 && activeTab !== 'payments' && (
             <div className="rounded-2xl bg-gradient-to-r from-amber-50 to-yellow-50 border border-amber-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
@@ -472,25 +590,182 @@ export function AdminPortal({
                 </div>
                 <div>
                   <p className="text-sm font-bold text-amber-950">
-                    {pendingPaymentCount} Payment Verification Request
-                    {pendingPaymentCount > 1 ? 's' : ''} Pending Manual Review
+                    {totalPendingPayments} UPI Payment Verification Request
+                    {totalPendingPayments > 1 ? 's' : ''} Pending Review
                   </p>
                   <p className="text-xs text-amber-900 mt-0.5">
-                    Check your UPI / bank account statement before clicking Approve Payment or Reject Payment.
+                    Services: {pendingServicePayments} • Rooms: {pendingRoomPayments} • Bike Rentals:{' '}
+                    {pendingBikePayments}. Verify bank credit before approving.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={openPendingPayments}
+                onClick={openPaymentVerificationQueue}
                 className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0B2545] text-[#F5B700] text-xs font-bold hover:bg-[#134074] shrink-0 cursor-pointer"
               >
-                Review Pending Payments
+                Open Verification Queue
               </button>
             </div>
           )}
 
-          {(activeTab === 'bookings' || activeTab === 'reports') && (
+          {/* 1. UNIFIED EXECUTIVE DASHBOARD */}
+          {activeTab === 'dashboard' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Total Bookings (All Divisions)
+                  </p>
+                  <p className="font-mono-tabular text-3xl font-extrabold text-[#0B2545] mt-2">
+                    {bookings.length + roomBookings.length + rentalBookings.length}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {bookings.length} Services • {roomBookings.length} Rooms •{' '}
+                    {rentalBookings.length} Bikes
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-amber-200 p-5 shadow-2xs">
+                  <p className="text-xs font-bold uppercase tracking-wider text-amber-700">
+                    Pending Payment Verification
+                  </p>
+                  <p className="font-mono-tabular text-3xl font-extrabold text-amber-900 mt-2">
+                    {totalPendingPayments}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={openPaymentVerificationQueue}
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-[#0B2545] hover:text-[#D99B16] cursor-pointer"
+                  >
+                    Verify UPI Payments <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-2xs">
+                  <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                    Verified Revenue
+                  </p>
+                  <p className="font-mono-tabular text-3xl font-extrabold text-emerald-900 mt-2">
+                    {formatINR(verifiedRevenueTotal)}
+                  </p>
+                  <p className="text-xs text-emerald-700 mt-1 inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Admin-approved UPI totals
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-blue-200 p-5 shadow-2xs">
+                  <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                    24/7 Looping Hero Videos
+                  </p>
+                  <p className="font-mono-tabular text-3xl font-extrabold text-[#0B2545] mt-2">
+                    {activeVideosCount}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('videos')}
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-[#0B2545] hover:text-[#D99B16] cursor-pointer"
+                  >
+                    Manage Background Videos <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Section Cards */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-2xs">
+                <h2 className="font-display text-lg font-bold text-[#0B2545] mb-4">
+                  Quick Admin Shortcuts
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {[
+                    {
+                      tab: 'payments' as AdminTab,
+                      title: 'Payment Verification',
+                      desc: `${totalPendingPayments} pending across Services, Rooms & Bikes`,
+                      icon: Wallet,
+                    },
+                    {
+                      tab: 'bungee' as AdminTab,
+                      title: 'Bungee Jumping & Combos',
+                      desc: 'Official 9-item price list, cab timings & blocked dates',
+                      icon: Mountain,
+                    },
+                    {
+                      tab: 'bookings' as AdminTab,
+                      title: 'Service Bookings',
+                      desc: `${bookings.length} adventure, yatra & travel bookings`,
+                      icon: CalendarCheck2,
+                    },
+                    {
+                      tab: 'rooms' as AdminTab,
+                      title: 'Room Management',
+                      desc: `${roomBookings.length} room bookings & live inventory`,
+                      icon: BedDouble,
+                    },
+                    {
+                      tab: 'bike_rental' as AdminTab,
+                      title: 'Bike & Scooty Rental',
+                      desc: `${rentalBookings.length} self-drive bookings & fleet vault`,
+                      icon: Bike,
+                    },
+                    {
+                      tab: 'videos' as AdminTab,
+                      title: '24/7 Video Management',
+                      desc: `Upload up to 200 MB MP4/WEBM looping backgrounds`,
+                      icon: Film,
+                    },
+                    {
+                      tab: 'documents' as AdminTab,
+                      title: 'Customer Documents Vault',
+                      desc: 'Admin-only driving licences & ID proofs',
+                      icon: FolderLock,
+                    },
+                  ].map((card) => {
+                    const Icon = card.icon;
+                    return (
+                      <button
+                        key={card.tab}
+                        type="button"
+                        onClick={() => setActiveTab(card.tab)}
+                        className="text-left p-4 rounded-2xl border border-slate-200 bg-[#F8FAFD] hover:bg-[#0B2545] hover:text-white hover:border-[#0B2545] transition-all group cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="w-9 h-9 rounded-xl bg-[#0B2545] group-hover:bg-[#F5B700] text-[#F5B700] group-hover:text-[#0B2545] flex items-center justify-center transition-colors">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#F5B700]" />
+                        </div>
+                        <p className="font-display font-bold text-sm">{card.title}</p>
+                        <p className="text-xs text-slate-500 group-hover:text-slate-300 mt-0.5">
+                          {card.desc}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Recent Bookings Snapshot */}
+              <AdminBookingsView
+                mode="bookings"
+                bookings={bookings}
+                payments={payments}
+                logs={logs}
+                services={services}
+                settings={settings}
+                adminEmail={user?.email || ''}
+                loading={loadingData}
+                filterPresetRequest={bookingFilterNonce}
+                onRefresh={loadAdminData}
+              />
+            </div>
+          )}
+
+          {/* 2, 7, 12. BOOKINGS, TRAVEL REQUESTS & PDF REPORTS */}
+          {(activeTab === 'bookings' ||
+            activeTab === 'travel_requests' ||
+            activeTab === 'reports') && (
             <AdminBookingsView
               mode={activeTab}
               bookings={bookings}
@@ -505,24 +780,97 @@ export function AdminPortal({
             />
           )}
 
-          {activeTab === 'rooms' && (
-            <AdminRoomManagementView
+          {/* 3. UNIFIED PAYMENT VERIFICATION */}
+          {activeTab === 'payments' && (
+            <AdminPaymentVerificationView
+              bookings={bookings}
+              payments={payments}
+              roomBookings={roomBookings}
+              rentalBookings={rentalBookings}
               adminEmail={user?.email || ''}
-              settings={settings}
-              onDataChanged={onRefreshRooms}
-              onPendingCountChange={setPendingRoomCount}
+              loading={loadingData}
+              onRefreshAll={async () => {
+                await Promise.all([loadAdminData(), onRefreshRooms(), onRefreshRentals()]);
+              }}
             />
           )}
 
+          {/* 4. ADVENTURE SERVICES, PACKAGES & OFFERS */}
+          {activeTab === 'services' && (
+            <div className="space-y-4">
+              <div className="inline-flex items-center gap-1.5 bg-white border border-slate-200 p-1 rounded-xl shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => setCatalogSubTab('services')}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
+                    catalogSubTab === 'services'
+                      ? 'bg-[#0B2545] text-[#F5B700]'
+                      : 'text-slate-600 hover:text-[#0B2545]'
+                  }`}
+                >
+                  <Briefcase className="w-3.5 h-3.5" />
+                  Services &amp; Packages ({services.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCatalogSubTab('offers')}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
+                    catalogSubTab === 'offers'
+                      ? 'bg-[#0B2545] text-[#F5B700]'
+                      : 'text-slate-600 hover:text-[#0B2545]'
+                  }`}
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  Offers &amp; Promo Codes ({offers.length})
+                </button>
+              </div>
+              <AdminCatalogView
+                mode={catalogSubTab}
+                services={services}
+                packages={packages}
+                offers={offers}
+                hasDbServices={hasDbServices}
+                onRefreshSite={onRefreshSite}
+              />
+            </div>
+          )}
+
+          {/* 4B. BUNGEE JUMPING & ADVENTURE COMBOS MANAGEMENT */}
+          {activeTab === 'bungee' && (
+            <AdminBungeeManagementView
+              bookings={bookings}
+              payments={payments}
+              settings={settings}
+              adminEmail={user?.email || ''}
+              onDataChanged={async () => {
+                await Promise.all([loadAdminData(), onRefreshBungee()]);
+              }}
+            />
+          )}
+
+          {/* 5. BIKE & SCOOTY RENTAL */}
           {activeTab === 'bike_rental' && (
             <AdminBikeRentalView
               settings={settings}
               adminEmail={user?.email || ''}
-              onRefreshPublicRentals={onRefreshRentals}
-              onPendingCountChange={setPendingBikeCount}
+              onRefreshPublicRentals={async () => {
+                await Promise.all([onRefreshRentals(), loadAdminData()]);
+              }}
             />
           )}
 
+          {/* 6. ROOM MANAGEMENT */}
+          {activeTab === 'rooms' && (
+            <AdminRoomManagementView
+              adminEmail={user?.email || ''}
+              settings={settings}
+              onDataChanged={async () => {
+                await Promise.all([onRefreshRooms(), loadAdminData()]);
+              }}
+            />
+          )}
+
+          {/* 8. BANNER MANAGEMENT */}
           {activeTab === 'banners' && (
             <AdminBannerManager
               banners={banners}
@@ -532,18 +880,18 @@ export function AdminPortal({
             />
           )}
 
-          {(activeTab === 'services' || activeTab === 'offers') && (
-            <AdminCatalogView
-              mode={activeTab}
-              services={services}
-              packages={packages}
-              offers={offers}
-              hasDbServices={hasDbServices}
-              onRefreshSite={onRefreshSite}
+          {/* 9. VIDEO & BACKGROUND MANAGEMENT */}
+          {activeTab === 'videos' && (
+            <AdminVideoManager
+              videos={adminHeroVideos}
+              onRefresh={async () => {
+                await Promise.all([loadAdminData(), onRefreshSite()]);
+              }}
             />
           )}
 
-          {(activeTab === 'settings' || activeTab === 'gallery') && (
+          {/* 10 & 13. GALLERY MANAGEMENT & WEBSITE SETTINGS */}
+          {(activeTab === 'gallery' || activeTab === 'settings') && (
             <AdminSiteAndGalleryView
               mode={activeTab}
               settings={settings}
@@ -551,6 +899,9 @@ export function AdminPortal({
               onRefreshSite={onRefreshSite}
             />
           )}
+
+          {/* 11. CUSTOMER DOCUMENTS VAULT */}
+          {activeTab === 'documents' && <AdminCustomerDocumentsView />}
         </main>
       </div>
     </div>

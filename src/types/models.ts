@@ -64,6 +64,23 @@ export interface HeroBanner {
   updatedAt?: unknown;
 }
 
+export interface HeroVideo {
+  id: string;
+  title: string;
+  videoUrl: string;
+  storagePath: string;
+  mimeType: 'video/mp4' | 'video/webm';
+  sizeBytes: number;
+  durationSeconds: number;
+  displayDurationSeconds: number; // 0 means play full natural video duration
+  displayOrder: number;
+  active: boolean;
+  isHomepagePrimary: boolean;
+  fallbackImageUrl?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface WebsiteSettings {
   businessName: string;
   ownerName?: string;
@@ -167,8 +184,9 @@ export interface UploadedDocDraft {
   fileName: string;
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
   sizeBytes: number;
-  dataUrl: string;
+  dataUrl?: string;
   storagePath?: string;
+  rawFile?: File;
 }
 
 export interface ParticipantDraft {
@@ -409,8 +427,9 @@ export interface RentalUploadedDocDraft {
   fileName: string;
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
   sizeBytes: number;
-  dataUrl: string;
+  dataUrl?: string;
   storagePath?: string;
+  rawFile?: File;
 }
 
 export interface RentalPrivateDocumentRecord {
@@ -638,4 +657,39 @@ export interface RoomBookingLookupRecord {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+// ============================================================================
+// BUNGEE JUMPING & ADVENTURE COMBOS SYSTEM
+// ============================================================================
+
+export type BungeeActivityCategory = 'individual' | 'combo';
+export type BungeePricingType = 'per_person' | 'couple';
+
+export interface BungeeActivityItem {
+  id: string;
+  name: string;
+  category: BungeeActivityCategory;
+  price: number;
+  pricingType: BungeePricingType;
+  includesText: string;
+  description: string;
+  imageUrl: string;
+  highlightLabel?: string;
+  active: boolean;
+  sortOrder: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface BungeeConfig {
+  heroImageUrl: string;
+  pickupHeadline: string;
+  pickupDetails: string;
+  cabDepartureSlots: string[];
+  openDaysHeadline: string;
+  openDaysDetails: string;
+  blockedDates: string[];
+  updatedAt?: unknown;
+}
+
 

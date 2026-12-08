@@ -17,7 +17,120 @@ export const ALLOWED_UPLOAD_MIME_TYPES = [
   'application/pdf',
 ] as const;
 
-export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5MB raw limit
+export const ALLOWED_IMAGE_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+] as const;
+
+export const ALLOWED_VIDEO_MIME_TYPES = [
+  'video/mp4',
+  'video/webm',
+] as const;
+
+export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB max per file (documents & images)
+export const MAX_VIDEO_UPLOAD_BYTES = 200 * 1024 * 1024; // 200 MB max per admin homepage video
+
+const BLOCKED_CLIENT_EXTENSIONS = new Set([
+  '.exe', '.msi', '.bat', '.cmd', '.sh', '.ps1', '.js', '.mjs', '.cjs',
+  '.html', '.htm', '.svg', '.php', '.py', '.rb', '.jar', '.apk', '.dll',
+  '.scr', '.com', '.vbs', '.hta', '.pif', '.cpl',
+]);
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export async function readFileHeaderBase64(file: File, byteCount = 32): Promise<string> {
+  const slice = file.slice(0, byteCount);
+  const buffer = await slice.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+/**
+ * Validates file extension, MIME type, size limit (20 MB docs/images, 200 MB admin videos),
+ * and verifies magic bytes with the backend `/api/uploads/validate` security gate.
+ */
+export async function validateFileClientAndServer(
+  file: File,
+  purpose: 'customer_document' | 'public_image' | 'admin_video'
+): Promise<void> {
+  const lowerName = (file.name || '').toLowerCase();
+  const dotIdx = lowerName.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : '';
+  if (BLOCKED_CLIENT_EXTENSIONS.has(ext) || lowerName.includes('.exe.') || lowerName.includes('.php.')) {
+    throw new Error('Executable, script, and HTML files are blocked for security.');
+  }
+
+  const maxBytes = purpose === 'admin_video' ? MAX_VIDEO_UPLOAD_BYTES : MAX_UPLOAD_BYTES;
+  const maxLabel = purpose === 'admin_video' ? '200 MB' : '20 MB';
+  if (file.size <= 0) {
+    throw new Error('Selected file is empty. Please choose a valid file.');
+  }
+  if (file.size > maxBytes) {
+    throw new Error(`File size (${formatFileSize(file.size)}) exceeds the ${maxLabel} maximum limit.`);
+  }
+
+  const allowedTypes: readonly string[] =
+    purpose === 'admin_video'
+      ? ALLOWED_VIDEO_MIME_TYPES
+      : purpose === 'public_image'
+        ? ALLOWED_IMAGE_MIME_TYPES
+        : ALLOWED_UPLOAD_MIME_TYPES;
+
+  if (!allowedTypes.includes(file.type)) {
+    const label =
+      purpose === 'admin_video'
+        ? 'MP4 or WEBM video'
+        : purpose === 'public_image'
+          ? 'JPG, JPEG, PNG, or WEBP image'
+          : 'PDF, JPG, JPEG, PNG, or WEBP file';
+    throw new Error(`Unsupported file format. Please select a ${label}.`);
+  }
+
+  const headerBase64 = await readFileHeaderBase64(file, 32);
+  const res = await fetch('/api/uploads/validate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fileName: file.name.slice(0, 180),
+      mimeType: file.type,
+      sizeBytes: file.size,
+      purpose,
+      headerBase64,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { valid?: boolean; error?: string };
+  if (!res.ok || !data.valid) {
+    throw new Error(data.error || 'File failed security validation. Please select a valid file.');
+  }
+}
+
+export function readVideoDurationSeconds(file: File): Promise<number> {
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => {
+      const duration = Number.isFinite(video.duration) ? Math.round(video.duration) : 0;
+      URL.revokeObjectURL(url);
+      resolve(Math.max(0, Math.min(3600, duration)));
+    };
+    video.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(0);
+    };
+    video.src = url;
+  });
+}
 
 export function formatINR(amount: number): string {
   return new Intl.NumberFormat('en-IN', {
@@ -138,28 +251,20 @@ export function isValidImageSrc(src?: string): boolean {
 }
 
 /**
- * Validates file type/size and compresses images to <= ~450KB Data URL for secure document vault storage.
+ * Validates file type/size (up to 20 MB via client + backend magic-byte check) and prepares
+ * a secure customer document draft. Images keep a compressed preview fallback + raw File for Storage;
+ * PDFs up to 20 MB upload cleanly to Firebase Storage (with inline fallback for PDFs <= 450 KB).
  */
 export async function prepareDocumentUpload(
   file: File,
   category: DocumentCategory
 ): Promise<UploadedDocDraft> {
-  if (
-    !(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(file.type)
-  ) {
-    throw new Error('Only JPG, PNG, WebP images or PDF files are allowed.');
-  }
-  if (file.size <= 0 || file.size > MAX_UPLOAD_BYTES) {
-    throw new Error('File size must be under 5 MB.');
-  }
+  await validateFileClientAndServer(file, 'customer_document');
 
   const docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 
   if (file.type === 'application/pdf') {
-    if (file.size > 480 * 1024) {
-      throw new Error('PDF files must be under 480 KB, or upload a clear photo (JPG/PNG) of the document.');
-    }
-    const dataUrl = await readFileAsDataUrl(file);
+    const dataUrl = file.size <= 450 * 1024 ? await readFileAsDataUrl(file) : undefined;
     return {
       docId,
       category,
@@ -167,6 +272,7 @@ export async function prepareDocumentUpload(
       mimeType: 'application/pdf',
       sizeBytes: file.size,
       dataUrl,
+      rawFile: file,
     };
   }
 
@@ -176,19 +282,15 @@ export async function prepareDocumentUpload(
     docId,
     category,
     fileName: file.name.slice(0, 150),
-    mimeType: 'image/jpeg',
-    sizeBytes: Math.round((dataUrl.length * 3) / 4),
+    mimeType: file.type === 'image/png' ? 'image/png' : file.type === 'image/webp' ? 'image/webp' : 'image/jpeg',
+    sizeBytes: file.size,
     dataUrl,
+    rawFile: file,
   };
 }
 
 export async function compressPublicImage(file: File): Promise<string> {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    throw new Error('Please upload a JPG, PNG, or WebP image.');
-  }
-  if (file.size > 8 * 1024 * 1024) {
-    throw new Error('Image must be smaller than 8 MB.');
-  }
+  await validateFileClientAndServer(file, 'public_image');
   return compressImageToDataUrl(file, 1400, 0.8);
 }
 
@@ -221,34 +323,28 @@ export async function compressPrivateDocument(file: File): Promise<{
   fileName: string;
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
   sizeBytes: number;
-  dataUrl: string;
+  dataUrl?: string;
+  rawFile: File;
 }> {
-  if (!(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(file.type)) {
-    throw new Error('Only JPG, PNG, WebP images or PDF files are allowed.');
-  }
-  if (file.size <= 0 || file.size > MAX_UPLOAD_BYTES) {
-    throw new Error('File size must be under 5 MB.');
-  }
+  await validateFileClientAndServer(file, 'customer_document');
+
   if (file.type === 'application/pdf') {
-    if (file.size > 480 * 1024) {
-      throw new Error(
-        'PDF files must be under 480 KB, or upload a clear photo (JPG/PNG) of the document.'
-      );
-    }
-    const dataUrl = await readFileAsDataUrl(file);
+    const dataUrl = file.size <= 450 * 1024 ? await readFileAsDataUrl(file) : undefined;
     return {
       fileName: file.name.slice(0, 150),
       mimeType: 'application/pdf',
       sizeBytes: file.size,
       dataUrl,
+      rawFile: file,
     };
   }
   const dataUrl = await compressImageToDataUrl(file, 1100, 0.78);
   return {
     fileName: file.name.slice(0, 150),
-    mimeType: 'image/jpeg',
-    sizeBytes: Math.round((dataUrl.length * 3) / 4),
+    mimeType: file.type === 'image/png' ? 'image/png' : file.type === 'image/webp' ? 'image/webp' : 'image/jpeg',
+    sizeBytes: file.size,
     dataUrl,
+    rawFile: file,
   };
 }
 
@@ -286,13 +382,8 @@ export function readImageDimensionsFromUrl(
  * Detects exact natural width, height, and aspect ratio of ANY uploaded banner image
  * (1920x600, 1600x500, 1080x1080, 1080x1920, etc.) and compresses without EVER cropping or distorting.
  */
-export function prepareBannerImageUpload(file: File): Promise<DetectedBannerImage> {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    return Promise.reject(new Error('Please upload a JPG, PNG, or WebP banner image.'));
-  }
-  if (file.size > 12 * 1024 * 1024) {
-    return Promise.reject(new Error('Banner image must be smaller than 12 MB.'));
-  }
+export async function prepareBannerImageUpload(file: File): Promise<DetectedBannerImage> {
+  await validateFileClientAndServer(file, 'public_image');
 
   return new Promise((resolve, reject) => {
     const img = new Image();

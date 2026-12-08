@@ -14,7 +14,9 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  dataUrlToBlob,
   db,
+  deleteStorageObjectBestEffort,
   handleFirestoreError,
   OperationType,
   uploadPrivateDocToStorageIfEnabled,
@@ -32,6 +34,7 @@ import type {
   BookingStatusLog,
   GalleryPhoto,
   HeroBanner,
+  HeroVideo,
   Offer,
   ParticipantDraft,
   ParticipantRecord,
@@ -49,6 +52,7 @@ import type {
 export interface PublicSiteData {
   settings: WebsiteSettings;
   banners: HeroBanner[];
+  heroVideos: HeroVideo[];
   services: ServiceItem[];
   packages: ServicePackage[];
   offers: Offer[];
@@ -146,9 +150,23 @@ export async function fetchPublicSiteData(): Promise<PublicSiteData> {
     handleFirestoreError(error, OperationType.LIST, 'gallery');
   }
 
+  let heroVideos: HeroVideo[] = [];
+  try {
+    const vidSnap = await getDocs(query(collection(db, 'hero_videos'), limit(30)));
+    if (!vidSnap.empty) {
+      heroVideos = vidSnap.docs
+        .map((d) => ({ ...(d.data() as HeroVideo), id: d.id }))
+        .sort((a, b) => (a.displayOrder ?? 99) - (b.displayOrder ?? 99));
+    }
+  } catch (error) {
+    console.warn('Unable to read hero_videos collection, falling back to banners:', error);
+    heroVideos = [];
+  }
+
   return {
     settings,
     banners,
+    heroVideos,
     services,
     packages,
     offers,
@@ -206,33 +224,40 @@ export async function submitCustomerBooking(input: SubmitBookingInput): Promise<
     fileName: string;
     mimeType: UploadedDocDraft['mimeType'];
     sizeBytes: number;
-    dataUrl: string;
-    storagePath: string;
+    dataUrl?: string;
+    storagePath?: string;
   }[] = [];
 
   const registerDoc = async (draft?: UploadedDocDraft | null): Promise<string | undefined> => {
     if (!draft) return undefined;
-    let storagePath = '';
-    try {
-      const res = await fetch(draft.dataUrl);
-      const blob = await res.blob();
+    let storagePath = draft.storagePath || '';
+    const uploadSource: Blob | null =
+      draft.rawFile || (draft.dataUrl ? dataUrlToBlob(draft.dataUrl) : null);
+
+    if (!storagePath && uploadSource) {
       storagePath = await uploadPrivateDocToStorageIfEnabled(
-        blob,
+        uploadSource,
         input.bookingId,
         draft.docId,
         draft.mimeType
       );
-    } catch {
-      storagePath = '';
     }
+
+    const safeDataUrl = draft.dataUrl ? draft.dataUrl.slice(0, 699000) : undefined;
+    if (!storagePath && !safeDataUrl) {
+      throw new Error(
+        `Could not upload "${draft.fileName}" to secure document storage. Please retry or upload a JPG/PNG photo of the document.`
+      );
+    }
+
     privateDocsToWrite.push({
       docId: draft.docId,
       category: draft.category,
       fileName: draft.fileName.slice(0, 155),
       mimeType: draft.mimeType,
-      sizeBytes: Math.max(1, Math.min(5242880, draft.sizeBytes)),
-      dataUrl: draft.dataUrl.slice(0, 699000),
-      storagePath,
+      sizeBytes: Math.max(1, Math.min(20971520, draft.sizeBytes)),
+      dataUrl: safeDataUrl,
+      storagePath: storagePath || undefined,
     });
     return draft.docId;
   };
@@ -913,3 +938,111 @@ export async function fetchServiceBookingCountOnDate(
     handleFirestoreError(error, OperationType.LIST, 'bookings');
   }
 }
+
+// ============================================================================
+// ADMIN 24/7 LOOPING HOMEPAGE VIDEO MANAGEMENT
+// ============================================================================
+
+export async function fetchAdminHeroVideos(): Promise<HeroVideo[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'hero_videos'), limit(50)));
+    return snap.docs
+      .map((d) => ({ ...(d.data() as HeroVideo), id: d.id }))
+      .sort((a, b) => (a.displayOrder ?? 99) - (b.displayOrder ?? 99));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'hero_videos');
+  }
+}
+
+export async function adminSaveHeroVideo(
+  video: Omit<HeroVideo, 'id' | 'createdAt' | 'updatedAt'> & { id?: string; createdAt?: unknown }
+): Promise<string> {
+  const videoId = video.id || `vid_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const docRef = doc(db, 'hero_videos', videoId);
+  const existing = video.id ? await getDoc(docRef) : null;
+
+  const payload = stripUndefined({
+    title: video.title.trim().slice(0, 120),
+    videoUrl: video.videoUrl.trim().slice(0, 2000),
+    storagePath: video.storagePath.trim().slice(0, 300),
+    mimeType: video.mimeType === 'video/webm' ? 'video/webm' : 'video/mp4',
+    sizeBytes: Math.max(1, Math.min(209715200, Math.round(Number(video.sizeBytes) || 1))),
+    durationSeconds: Math.max(0, Math.min(3600, Math.round(Number(video.durationSeconds) || 0))),
+    displayDurationSeconds: Math.max(
+      0,
+      Math.min(600, Math.round(Number(video.displayDurationSeconds) || 0))
+    ),
+    displayOrder: Math.max(0, Math.min(999, Math.round(Number(video.displayOrder) || 0))),
+    active: Boolean(video.active),
+    isHomepagePrimary: Boolean(video.isHomepagePrimary),
+    fallbackImageUrl: video.fallbackImageUrl?.trim().slice(0, 2000) || undefined,
+    createdAt: existing?.exists() ? existing.data().createdAt : serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await setDoc(docRef, payload);
+    return videoId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `hero_videos/${videoId}`);
+  }
+}
+
+export async function adminDeleteHeroVideo(videoId: string, storagePath?: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'hero_videos', videoId));
+    if (storagePath) {
+      await deleteStorageObjectBestEffort(storagePath);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `hero_videos/${videoId}`);
+  }
+}
+
+export async function adminSetPrimaryHeroVideo(
+  primaryVideoId: string,
+  allVideos: HeroVideo[]
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    for (const v of allVideos) {
+      const shouldBePrimary = v.id === primaryVideoId;
+      if (v.isHomepagePrimary !== shouldBePrimary) {
+        batch.update(doc(db, 'hero_videos', v.id), {
+          isHomepagePrimary: shouldBePrimary,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `hero_videos/${primaryVideoId}`);
+  }
+}
+
+export async function adminReorderHeroVideos(orderedVideos: HeroVideo[]): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    orderedVideos.forEach((v, idx) => {
+      batch.update(doc(db, 'hero_videos', v.id), {
+        displayOrder: idx + 1,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'hero_videos');
+  }
+}
+
+export async function fetchAllPrivateDocumentsAdmin(): Promise<PrivateDocumentRecord[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'private_documents'), orderBy('createdAt', 'desc'), limit(200))
+    );
+    return snap.docs.map((d) => ({ ...(d.data() as PrivateDocumentRecord), id: d.id }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'private_documents');
+  }
+}
+

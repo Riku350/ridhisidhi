@@ -42,12 +42,15 @@ import {
 } from '../../lib/bikeRentalService';
 import { generateBikeRentalPdf } from '../../lib/bikeRentalPdf';
 import { DEFAULT_DEPOSIT_REFUND_POLICY, DEFAULT_RENTAL_TERMS } from '../../lib/defaults';
+import { formatUserFriendlyError } from '../../lib/firebase';
 import {
   compressPrivateDocument,
   formatINR,
   normalizeDigits,
   todayIsoDate,
 } from '../../lib/utils';
+import { FileUploadField } from '../FileUploadField';
+import { PremiumPaymentView } from '../PremiumPaymentView';
 import { SafeImage } from '../SafeImage';
 import { WhatsAppAppSelectorModal } from './WhatsAppAppSelectorModal';
 import { useToast } from '../Toast';
@@ -144,11 +147,13 @@ export function BikeRentalBookingPage({
   const [agreedTerms, setAgreedTerms] = useState(false);
 
   // Submission & Confirmation State
+  const [preparing, setPreparing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [idempotencyKey] = useState(
     () => `bike_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
   );
+  const [pendingPrepared, setPendingPrepared] = useState<PrepareRentalResponse | null>(null);
   const [submittedRecord, setSubmittedRecord] = useState<RentalBookingRecord | null>(null);
   const [submittedPrepared, setSubmittedPrepared] = useState<PrepareRentalResponse | null>(null);
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
@@ -252,8 +257,7 @@ export function BikeRentalBookingPage({
     notify(`Offer ${matched.code} applied to rental charges!`, 'success');
   };
 
-  const handleUploadDoc = async (category: RentalDocumentCategory, file?: File) => {
-    if (!file) return;
+  const handleUploadDoc = async (category: RentalDocumentCategory, file: File) => {
     setUploadingSlot(category);
     try {
       const processed = await compressPrivateDocument(file);
@@ -264,14 +268,17 @@ export function BikeRentalBookingPage({
         mimeType: processed.mimeType,
         sizeBytes: processed.sizeBytes,
         dataUrl: processed.dataUrl,
+        rawFile: processed.rawFile,
       };
       if (category === 'driving_licence_front') setLicenceFrontDoc(draft);
       if (category === 'driving_licence_back') setLicenceBackDoc(draft);
       if (category === 'additional_id_proof') setAdditionalIdDoc(draft);
       if (category === 'customer_live_photo') setLivePhotoDoc(draft);
-      notify(`${processed.fileName} attached securely.`, 'success');
+      notify(`${processed.fileName} validated & attached securely.`, 'success');
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Document upload failed.', 'error');
+      const message = err instanceof Error ? err.message : 'Document upload failed.';
+      notify(message, 'error');
+      throw err;
     } finally {
       setUploadingSlot(null);
     }
@@ -294,7 +301,7 @@ export function BikeRentalBookingPage({
     return parts.join(' | ');
   };
 
-  const handleSubmitBooking = async (e: React.FormEvent) => {
+  const handleProceedToPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
@@ -304,59 +311,71 @@ export function BikeRentalBookingPage({
 
     if (customerName.trim().length < 2) {
       setFormError('Please enter your full name.');
+      window.scrollTo({ top: 120, behavior: 'smooth' });
       return;
     }
     if (!/^[0-9]{10,15}$/.test(cleanMobile)) {
       setFormError('Please enter a valid 10-digit mobile number.');
+      window.scrollTo({ top: 120, behavior: 'smooth' });
       return;
     }
     if (!/^[0-9]{10,15}$/.test(cleanWhatsapp)) {
       setFormError('Please enter a valid 10-digit WhatsApp number.');
+      window.scrollTo({ top: 120, behavior: 'smooth' });
       return;
     }
     if (currentAddress.trim().length < 5) {
-      setFormError('Please enter your current address or Rishikesh hotel/stay address.');
+      setFormError('Please enter your current address or Rishikesh hotel/stay address (at least 5 characters).');
+      window.scrollTo({ top: 120, behavior: 'smooth' });
       return;
     }
     if (Number.isNaN(parsedAge) || parsedAge < Math.max(18, vehicle.minAge) || parsedAge > 85) {
       setFormError(`Rider must be at least ${Math.max(18, vehicle.minAge)} years old to rent ${vehicle.name}.`);
+      window.scrollTo({ top: 120, behavior: 'smooth' });
       return;
     }
     if (!priceBreakdown.validSpan) {
       setFormError('Return date & time must be after pickup date & time.');
+      window.scrollTo({ top: 120, behavior: 'smooth' });
       return;
     }
     if (conflictingDates.length > 0) {
       setFormError(
         `This vehicle is already booked/blocked on ${conflictingDates.map(formatDateReadable).join(', ')}. Please choose available dates.`
       );
+      window.scrollTo({ top: 120, behavior: 'smooth' });
       return;
     }
     if (vehicle.requiresDrivingLicence) {
       const cleanDl = drivingLicenceNumber.trim().replace(/[\s\-]/g, '');
       if (cleanDl.length < 6) {
         setFormError('Valid Driving Licence number is required for this vehicle.');
+        window.scrollTo({ top: 120, behavior: 'smooth' });
         return;
       }
       if (!licenceFrontDoc || !licenceBackDoc) {
-        setFormError('Please upload both Driving Licence Front and Back images.');
+        setFormError('Please upload both Driving Licence Front and Back documents.');
+        window.scrollTo({ top: 120, behavior: 'smooth' });
         return;
       }
     }
     if (vehicle.requiresAdditionalId && !additionalIdDoc) {
       setFormError('Please upload an Additional Valid Government ID Proof (Aadhaar / Passport / Voter ID).');
+      window.scrollTo({ top: 120, behavior: 'smooth' });
       return;
     }
     if (vehicle.requiresLivePhoto && !livePhotoDoc) {
       setFormError('Please upload a recent/live photograph of the rider.');
+      window.scrollTo({ top: 120, behavior: 'smooth' });
       return;
     }
     if (!agreedTerms) {
-      setFormError('Please agree to the Bike Rental Terms & Security Deposit Refund Policy before submitting.');
+      setFormError('Please agree to the Bike Rental Terms & Security Deposit Refund Policy before continuing.');
+      window.scrollTo({ top: 120, behavior: 'smooth' });
       return;
     }
 
-    setSubmitting(true);
+    setPreparing(true);
     try {
       const prepared = await prepareBikeRentalBooking({
         vehicleId: vehicle.id,
@@ -386,9 +405,28 @@ export function BikeRentalBookingPage({
         idempotencyKey,
       });
 
+      setPendingPrepared(prepared);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      const msg = formatUserFriendlyError(err, 'Unable to prepare bike rental booking right now.');
+      setFormError(msg);
+      notify(msg, 'error');
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  const handleConfirmBikePayment = async () => {
+    if (!pendingPrepared || submitting || submittedRecord) return;
+    setFormError('');
+    setSubmitting(true);
+    try {
+      const cleanMobile = normalizeDigits(mobile);
+      const cleanWhatsapp = normalizeDigits(sameAsMobile ? mobile : whatsapp);
+      const parsedAge = Number(riderAge);
       const docStatus = computeDocumentStatusSummary();
       const created = await submitBikeRentalBooking({
-        prepared,
+        prepared: pendingPrepared,
         vehicle,
         customerName: customerName.trim(),
         mobile: cleanMobile,
@@ -414,13 +452,14 @@ export function BikeRentalBookingPage({
         agreedToRentalTerms: true,
       });
 
-      setSubmittedPrepared(prepared);
+      setSubmittedPrepared(pendingPrepared);
       setSubmittedRecord(created.record);
+      setPendingPrepared(null);
       await onBookingCreated();
       notify(`Bike Rental Request ${created.bookingId} submitted!`, 'success');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to submit booking request.';
+      const msg = formatUserFriendlyError(err, 'Unable to submit booking request. Please try again.');
       setFormError(msg);
       notify(msg, 'error');
     } finally {
@@ -712,6 +751,51 @@ export function BikeRentalBookingPage({
   }
 
   // =========================================================================
+  // STEP 2: ANIMATED UPI QR PAYMENT & "I HAVE PAID" CONFIRMATION
+  // =========================================================================
+  if (pendingPrepared && !submittedRecord) {
+    return (
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 pb-24 space-y-5">
+        <button
+          type="button"
+          onClick={() => setPendingPrepared(null)}
+          className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-[#0B2545] hover:text-[#D99B16] cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Edit Rider &amp; Rental Details
+        </button>
+
+        <PremiumPaymentView
+          bookingId={pendingPrepared.bookingId}
+          customerName={customerName.trim()}
+          serviceTitle={vehicle.name}
+          subTitle={`${vehicle.brand} ${vehicle.model} • ${
+            pendingPrepared.billingMode === 'hourly'
+              ? `${pendingPrepared.durationHours} hrs`
+              : `${pendingPrepared.durationDays} day${pendingPrepared.durationDays > 1 ? 's' : ''}`
+          }`}
+          dateSummary={`${formatDateReadable(startDate)} (${formatTime12Hour(startTime)}) → ${formatDateReadable(returnDate)} (${formatTime12Hour(returnTime)})`}
+          totalAmount={pendingPrepared.totalRequired}
+          payableNowAmount={pendingPrepared.advancePayment}
+          remainingAmount={pendingPrepared.remainingAmount}
+          securityDeposit={pendingPrepared.securityDeposit}
+          upiId={settings.upiId}
+          upiDisplayName={settings.upiDisplayName}
+          qrDataUrl={pendingPrepared.qrDataUrl}
+          customQrImageUrl={settings.customQrImageUrl}
+          paymentInstructions={settings.paymentInstructions}
+          isInquiryOnly={pendingPrepared.advancePayment <= 0}
+          submitting={submitting}
+          submitted={false}
+          error={formError}
+          onBack={() => setPendingPrepared(null)}
+          onConfirmPaid={() => void handleConfirmBikePayment()}
+        />
+      </div>
+    );
+  }
+
+  // =========================================================================
   // DEDICATED BIKE RENTAL BOOKING FORM + LIVE AUTOMATIC CALCULATOR
   // =========================================================================
   return (
@@ -774,7 +858,7 @@ export function BikeRentalBookingPage({
         </div>
       </div>
 
-      <form onSubmit={(e) => void handleSubmitBooking(e)} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <form noValidate onSubmit={(e) => void handleProceedToPayment(e)} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT COLUMN: CUSTOMER + SCHEDULE + DOCUMENTS + TERMS */}
         <div className="lg:col-span-7 space-y-6">
           {formError && (
@@ -1096,65 +1180,37 @@ export function BikeRentalBookingPage({
                 />
               </div>
 
-              {/* DL Front */}
-              <div className="p-3.5 rounded-2xl border border-dashed border-slate-300 bg-[#F8FAFD] space-y-2">
-                <p className="text-xs font-bold text-[#0B2545]">
-                  Driving Licence — Front {vehicle.requiresDrivingLicence ? '*' : '(Optional)'}
-                </p>
-                <label className="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0B2545] text-white text-xs font-bold hover:bg-[#134074] cursor-pointer">
-                  {uploadingSlot === 'driving_licence_front' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Upload className="w-3.5 h-3.5 text-[#F5B700]" />
-                  )}
-                  {licenceFrontDoc ? 'Replace Front Image' : 'Upload Front Image'}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,application/pdf"
-                    className="hidden"
-                    onChange={(e) => void handleUploadDoc('driving_licence_front', e.target.files?.[0])}
-                  />
-                </label>
-                {licenceFrontDoc && (
-                  <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1 truncate">
-                    <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
-                    {licenceFrontDoc.fileName}
-                  </p>
-                )}
+              {/* DL Front — 20 MB FileUploadField */}
+              <div className="sm:col-span-2">
+                <FileUploadField
+                  label="Driving Licence — Front"
+                  hindiHint="ड्राइविंग लाइसेंस आगे का फोटो"
+                  required={vehicle.requiresDrivingLicence}
+                  value={licenceFrontDoc}
+                  onSelectFile={(file) => handleUploadDoc('driving_licence_front', file)}
+                  onRemove={() => setLicenceFrontDoc(null)}
+                  disabled={uploadingSlot === 'driving_licence_front'}
+                />
               </div>
 
-              {/* DL Back */}
-              <div className="p-3.5 rounded-2xl border border-dashed border-slate-300 bg-[#F8FAFD] space-y-2">
-                <p className="text-xs font-bold text-[#0B2545]">
-                  Driving Licence — Back {vehicle.requiresDrivingLicence ? '*' : '(Optional)'}
-                </p>
-                <label className="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0B2545] text-white text-xs font-bold hover:bg-[#134074] cursor-pointer">
-                  {uploadingSlot === 'driving_licence_back' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Upload className="w-3.5 h-3.5 text-[#F5B700]" />
-                  )}
-                  {licenceBackDoc ? 'Replace Back Image' : 'Upload Back Image'}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,application/pdf"
-                    className="hidden"
-                    onChange={(e) => void handleUploadDoc('driving_licence_back', e.target.files?.[0])}
-                  />
-                </label>
-                {licenceBackDoc && (
-                  <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1 truncate">
-                    <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
-                    {licenceBackDoc.fileName}
-                  </p>
-                )}
+              {/* DL Back — 20 MB FileUploadField */}
+              <div className="sm:col-span-2">
+                <FileUploadField
+                  label="Driving Licence — Back"
+                  hindiHint="ड्राइविंग लाइसेंस पीछे का फोटो"
+                  required={vehicle.requiresDrivingLicence}
+                  value={licenceBackDoc}
+                  onSelectFile={(file) => handleUploadDoc('driving_licence_back', file)}
+                  onRemove={() => setLicenceBackDoc(null)}
+                  disabled={uploadingSlot === 'driving_licence_back'}
+                />
               </div>
 
               {/* Additional Valid ID Proof */}
               <div className="sm:col-span-2 p-4 rounded-2xl border border-slate-200 bg-[#F8FAFD] space-y-3">
                 <p className="text-xs font-bold text-[#0B2545]">
                   Additional Valid Government ID Proof{' '}
-                  {vehicle.requiresAdditionalId ? '(Required by Admin) *' : '(Optional)'}
+                  {vehicle.requiresAdditionalId ? '(Required) *' : '(Optional)'}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <select
@@ -1176,65 +1232,30 @@ export function BikeRentalBookingPage({
                     className="min-h-[42px] px-3 py-2 text-xs bg-white border border-slate-300 rounded-xl"
                   />
                 </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <label className="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#0B2545] text-[#0B2545] bg-white hover:bg-[#0B2545] hover:text-white text-xs font-bold cursor-pointer transition">
-                    {uploadingSlot === 'additional_id_proof' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="w-3.5 h-3.5" />
-                    )}
-                    {additionalIdDoc ? 'Replace Additional ID' : 'Upload Additional ID'}
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,application/pdf"
-                      className="hidden"
-                      onChange={(e) => void handleUploadDoc('additional_id_proof', e.target.files?.[0])}
-                    />
-                  </label>
-                  {additionalIdDoc && (
-                    <span className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
-                      <FileCheck2 className="w-3.5 h-3.5" />
-                      {additionalIdDoc.fileName}
-                    </span>
-                  )}
-                </div>
+                <FileUploadField
+                  label={`Upload ${additionalIdType}`}
+                  required={vehicle.requiresAdditionalId}
+                  value={additionalIdDoc}
+                  onSelectFile={(file) => handleUploadDoc('additional_id_proof', file)}
+                  onRemove={() => setAdditionalIdDoc(null)}
+                  disabled={uploadingSlot === 'additional_id_proof'}
+                />
               </div>
 
               {/* Customer Live / Recent Photograph */}
-              <div className="sm:col-span-2 p-4 rounded-2xl border border-slate-200 bg-[#F8FAFD] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-bold text-[#0B2545]">
-                    Customer Live / Recent Photograph{' '}
-                    {vehicle.requiresLivePhoto ? '(Required by Admin) *' : '(Optional)'}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Take a quick selfie or upload a clear recent photo for faster handover at Laxman Jhula.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <label className="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-[#F5B700] text-[#0B2545] hover:bg-[#ffca2c] text-xs font-bold cursor-pointer">
-                    {uploadingSlot === 'customer_live_photo' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Camera className="w-3.5 h-3.5" />
-                    )}
-                    {livePhotoDoc ? 'Retake / Replace Photo' : 'Take / Upload Photo'}
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      capture="user"
-                      className="hidden"
-                      onChange={(e) => void handleUploadDoc('customer_live_photo', e.target.files?.[0])}
-                    />
-                  </label>
-                </div>
+              <div className="sm:col-span-2">
+                <FileUploadField
+                  label="Customer Live / Recent Photograph"
+                  hindiHint="ताज़ा फोटो / सेल्फी"
+                  helperText="Clear recent photo for faster handover at Laxman Jhula (JPG, PNG, WEBP up to 20 MB)"
+                  required={vehicle.requiresLivePhoto}
+                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                  value={livePhotoDoc}
+                  onSelectFile={(file) => handleUploadDoc('customer_live_photo', file)}
+                  onRemove={() => setLivePhotoDoc(null)}
+                  disabled={uploadingSlot === 'customer_live_photo'}
+                />
               </div>
-              {livePhotoDoc && (
-                <p className="sm:col-span-2 text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
-                  <FileCheck2 className="w-3.5 h-3.5" />
-                  Attached Rider Photo: {livePhotoDoc.fileName}
-                </p>
-              )}
             </div>
           </section>
 
@@ -1379,24 +1400,24 @@ export function BikeRentalBookingPage({
 
               <button
                 type="submit"
-                disabled={submitting || conflictingDates.length > 0 || !priceBreakdown.validSpan}
+                disabled={preparing || conflictingDates.length > 0 || !priceBreakdown.validSpan}
                 className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-[#F5B700] hover:bg-[#ffca2c] disabled:opacity-50 text-[#0B2545] font-display font-extrabold text-sm shadow-sm cursor-pointer transition"
               >
-                {submitting ? (
+                {preparing ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    Checking Availability &amp; Saving...
+                    Verifying Availability &amp; Generating QR...
                   </>
                 ) : (
                   <>
                     <CheckCircle2 className="w-4 h-4" />
-                    Submit Booking Request &amp; Prepare WhatsApp
+                    Proceed to UPI Payment &amp; Confirmation
                   </>
                 )}
               </button>
 
               <p className="text-[11px] text-center text-slate-500 leading-relaxed">
-                Next step: Send your pre-filled Hindi booking details via WhatsApp or WhatsApp Business and download your Rental Agreement PDF.
+                Next step: Scan dynamic UPI QR, tap &ldquo;I HAVE PAID&rdquo;, send pre-filled Hindi details on WhatsApp &amp; download Rental Agreement PDF.
               </p>
             </div>
           </div>

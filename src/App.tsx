@@ -40,9 +40,17 @@ import {
   getEnabledFacilityLabels,
   ROOM_CATEGORY_LABELS,
 } from './lib/roomService';
+import {
+  DEFAULT_BUNGEE_ACTIVITIES,
+  DEFAULT_BUNGEE_CONFIG,
+  fetchPublicBungeeData,
+} from './lib/bungeeService';
 import type {
+  BungeeActivityItem,
+  BungeeConfig,
   GalleryPhoto,
   HeroBanner,
+  HeroVideo,
   Offer,
   RentalDateLock,
   RentalVehicle,
@@ -67,6 +75,8 @@ import {
   ServiceCatalog,
   ServiceDetailModal,
 } from './components/ServiceCatalog';
+import { BungeeAdventureSection } from './components/BungeeAdventureSection';
+import { BungeeBookingModal } from './components/BungeeBookingModal';
 import { BookingModal } from './components/BookingModal';
 import { ExplorePage } from './components/ExplorePage';
 import { TrackBookingPage } from './components/TrackBookingPage';
@@ -139,6 +149,7 @@ export default function App() {
   const [loadingSite, setLoadingSite] = useState(true);
   const [settings, setSettings] = useState<WebsiteSettings>(DEFAULT_SETTINGS);
   const [banners, setBanners] = useState<HeroBanner[]>(DEFAULT_BANNERS);
+  const [heroVideos, setHeroVideos] = useState<HeroVideo[]>([]);
   const [services, setServices] = useState<ServiceItem[]>(DEFAULT_SERVICES_STRUCTURE);
   const [packages, setPackages] = useState<ServicePackage[]>([]);
   const [offers, setOffers] = useState<Offer[]>([]);
@@ -151,6 +162,12 @@ export default function App() {
   const [rooms, setRooms] = useState<RoomItem[]>(DEFAULT_ROOMS_TEMPLATES);
   const [roomAllocations, setRoomAllocations] = useState<RoomDateAllocation[]>([]);
   const [selectedRoomFromHome, setSelectedRoomFromHome] = useState<string | null>(null);
+  const [bungeeActivities, setBungeeActivities] =
+    useState<BungeeActivityItem[]>(DEFAULT_BUNGEE_ACTIVITIES);
+  const [bungeeConfig, setBungeeConfig] = useState<BungeeConfig>(DEFAULT_BUNGEE_CONFIG);
+  const [bookingBungeeActivity, setBookingBungeeActivity] = useState<BungeeActivityItem | null>(
+    null
+  );
 
   const [inspectingService, setInspectingService] = useState<ServiceItem | null>(null);
   const [bookingContext, setBookingContext] = useState<{
@@ -183,15 +200,27 @@ export default function App() {
     }
   }, []);
 
+  const refreshBungeeData = useCallback(async () => {
+    try {
+      const bungeeData = await fetchPublicBungeeData();
+      setBungeeActivities(bungeeData.activities);
+      setBungeeConfig(bungeeData.config);
+    } catch (err) {
+      console.error('Failed to load Bungee Jumping price list:', err);
+    }
+  }, []);
+
   const refreshSiteData = useCallback(async () => {
     try {
-      const [data, rentalData, roomData] = await Promise.all([
+      const [data, rentalData, roomData, bungeeData] = await Promise.all([
         fetchPublicSiteData(),
         fetchPublicBikeRentalData(),
         fetchPublicRoomData(),
+        fetchPublicBungeeData(),
       ]);
       setSettings(data.settings);
       setBanners(data.banners);
+      setHeroVideos(data.heroVideos || []);
       setServices(data.services);
       setPackages(data.packages);
       setOffers(data.offers);
@@ -201,6 +230,8 @@ export default function App() {
       setRentalDateLocks(rentalData.dateLocks);
       setRooms(roomData.rooms);
       setRoomAllocations(roomData.allocations);
+      setBungeeActivities(bungeeData.activities);
+      setBungeeConfig(bungeeData.config);
     } catch (err) {
       console.error('Failed to load live site data from Firestore:', err);
     } finally {
@@ -293,6 +324,7 @@ export default function App() {
       <AdminPortal
         settings={settings}
         banners={banners}
+        heroVideos={heroVideos}
         services={services}
         packages={packages}
         offers={offers}
@@ -301,6 +333,7 @@ export default function App() {
         onRefreshSite={refreshSiteData}
         onRefreshRentals={refreshRentalData}
         onRefreshRooms={refreshRoomData}
+        onRefreshBungee={refreshBungeeData}
         onExitAdmin={() => navigate('home')}
       />
     );
@@ -318,9 +351,11 @@ export default function App() {
       />
 
       {loadingSite && (
-        <div className="bg-white border-b border-slate-200 px-4 py-2 flex items-center justify-center gap-2 text-xs font-medium text-slate-600">
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0B2545]" />
-          Loading latest Rishikesh experiences &amp; packages...
+        <div className="bg-white border-b border-slate-200 px-4 py-2">
+          <div className="max-w-7xl mx-auto flex items-center justify-center gap-2 text-xs font-semibold text-[#0B2545]">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D99B16]" />
+            <span>Syncing live Rishikesh adventures, rooms &amp; rentals...</span>
+          </div>
         </div>
       )}
 
@@ -331,9 +366,10 @@ export default function App() {
             animate={{ opacity: 1 }}
             transition={{ duration: 0.25 }}
           >
-            {/* 1. ADAPTIVE HERO BANNER (ZERO CROPPING FOR ANY IMAGE DIMENSIONS) */}
+            {/* 1. 24/7 LOOPING VIDEO BACKGROUND OR ADAPTIVE HERO BANNER */}
             <HeroBannerShowcase
               banners={banners}
+              heroVideos={heroVideos}
               settings={settings}
               services={services}
               onExploreActivities={() => navigate('activities')}
@@ -579,6 +615,15 @@ export default function App() {
                 ))}
               </div>
             </section>
+
+            {/* 3B. PREMIUM BUNGEE JUMPING & ADVENTURE COMBOS SHOWCASE */}
+            <BungeeAdventureSection
+              activities={bungeeActivities}
+              config={bungeeConfig}
+              onBookActivity={(activity) => setBookingBungeeActivity(activity)}
+              compactHomeMode
+              onViewFullPage={() => navigate('activities')}
+            />
 
             {/* 4. EXPLORE RISHIKESH */}
             <section className="bg-[#0B2545] text-white py-14 my-4">
@@ -1085,14 +1130,21 @@ export default function App() {
         )}
 
         {route === 'activities' && (
-          <ServiceCatalog
-            services={services}
-            packages={packages}
-            initialCategory="adventure"
-            title="Rishikesh Adventure Activities"
-            subtitle="River Rafting on the Ganga, Himalayan Bungee Jumping, Riverside Camping, and Scooty Rentals in Laxman Jhula."
-            onBookService={(svc, pkg) => openBooking(svc, pkg)}
-          />
+          <div>
+            <BungeeAdventureSection
+              activities={bungeeActivities}
+              config={bungeeConfig}
+              onBookActivity={(activity) => setBookingBungeeActivity(activity)}
+            />
+            <ServiceCatalog
+              services={services}
+              packages={packages}
+              initialCategory="adventure"
+              title="More Rishikesh Adventure Activities"
+              subtitle="River Rafting on the Ganga, Riverside Camping, and Local Adventure Experiences in Laxman Jhula."
+              onBookService={(svc, pkg) => openBooking(svc, pkg)}
+            />
+          </div>
         )}
 
         {route === 'chardham' && (
@@ -1164,6 +1216,22 @@ export default function App() {
           onClose={() => setBookingContext(null)}
           onTrackBooking={handleTrackRedirect}
           onGoToBikeRental={() => navigate('bike-rental')}
+        />
+      )}
+
+      {/* Dedicated Bungee Jumping & Adventure Combos Booking Modal */}
+      {bookingBungeeActivity && (
+        <BungeeBookingModal
+          initialActivity={bookingBungeeActivity}
+          allActivities={bungeeActivities}
+          config={bungeeConfig}
+          offers={offers}
+          settings={settings}
+          onClose={() => setBookingBungeeActivity(null)}
+          onTrackBooking={(bookingId, mobile) => {
+            setBookingBungeeActivity(null);
+            handleTrackRedirect(bookingId, mobile);
+          }}
         />
       )}
     </div>

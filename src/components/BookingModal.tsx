@@ -1,22 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
   CalendarDays,
-  Check,
-  CheckCircle2,
-  Copy,
-  Download,
   Loader2,
   MessageCircle,
   Minus,
   Plus,
-  QrCode,
   ShieldCheck,
-  Sparkles,
   Tag,
-  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -29,6 +22,7 @@ import type {
   UploadedDocDraft,
   WebsiteSettings,
 } from '../types/models';
+import { formatUserFriendlyError } from '../lib/firebase';
 import { submitCustomerBooking } from '../lib/firestoreService';
 import { generateBrandPdf } from '../lib/pdfTemplates';
 import {
@@ -37,6 +31,8 @@ import {
   normalizeDigits,
   todayIsoDate as todayIso,
 } from '../lib/utils';
+import { FileUploadField } from './FileUploadField';
+import { PremiumPaymentView } from './PremiumPaymentView';
 import { WhatsAppAppSelectorModal } from './bikeRental/WhatsAppAppSelectorModal';
 
 interface BookingModalProps {
@@ -134,12 +130,19 @@ export function BookingModal({
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [copiedId, setCopiedId] = useState(false);
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
 
-  // Reset modal state whenever opened for a service
+  // Guard modal reset so parent re-renders NEVER wipe typed customer fields or payment step
+  const lastInitKeyRef = useRef<string>('');
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      lastInitKeyRef.current = '';
+      return;
+    }
+    const initKey = `open::${initialService?.id || 'default'}::${initialPackage?.id || ''}`;
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+
     const svc = initialService || activeServices[0] || null;
     setStep('details');
     setSelectedServiceId(svc?.id || '');
@@ -164,7 +167,7 @@ export function BookingModal({
     setSavedBooking(null);
     setError('');
     setIdempotencyKey(`bk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
-  }, [isOpen, initialService, activeServices, minDate]);
+  }, [isOpen, initialService, initialPackage, activeServices, minDate]);
 
   const service = useMemo(
     () => activeServices.find((s) => s.id === selectedServiceId) || activeServices[0] || null,
@@ -273,8 +276,7 @@ export function BookingModal({
 
   if (!isOpen || !service) return null;
 
-  const handleUploadDrivingLicence = async (file: File | undefined) => {
-    if (!file) return;
+  const handleUploadDrivingLicence = async (file: File) => {
     setError('');
     setUploadingDl(true);
     try {
@@ -286,9 +288,12 @@ export function BookingModal({
         mimeType: compressed.mimeType,
         sizeBytes: compressed.sizeBytes,
         dataUrl: compressed.dataUrl,
+        rawFile: compressed.rawFile,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to upload Driving Licence image.');
+      const msg = formatUserFriendlyError(err, 'Unable to upload Driving Licence file.');
+      setError(msg);
+      throw err;
     } finally {
       setUploadingDl(false);
     }
@@ -379,6 +384,8 @@ export function BookingModal({
           adults: persons,
           children: 0,
           rentalDays: durationDays,
+          isCamping,
+          isScooty,
           unitPrice,
           pricingUnit,
           additionalCharges: extraCharges,
@@ -398,7 +405,7 @@ export function BookingModal({
       setPrepared(data as PreparedBooking);
       setStep('payment');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to prepare booking right now.');
+      setError(formatUserFriendlyError(err, 'Unable to prepare booking right now.'));
     } finally {
       setLoading(false);
     }
@@ -468,7 +475,7 @@ export function BookingModal({
       setSavedBooking(record);
       setStep('success');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save booking. Please try again.');
+      setError(formatUserFriendlyError(err, 'Unable to save booking. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -493,17 +500,6 @@ export function BookingModal({
       ].join('\n')
     : '';
 
-  const handleCopyBookingId = async () => {
-    const id = savedBooking?.bookingId || prepared?.bookingId || '';
-    if (!id) return;
-    try {
-      await navigator.clipboard.writeText(id);
-      setCopiedId(true);
-      setTimeout(() => setCopiedId(false), 2000);
-    } catch {
-      setCopiedId(false);
-    }
-  };
 
   return (
     <div
@@ -574,7 +570,7 @@ export function BookingModal({
           {/* STEP 1: SIMPLE DETAILS                                          */}
           {/* =============================================================== */}
           {step === 'details' && (
-            <form onSubmit={handleGoToSummary} className="space-y-4">
+            <form noValidate onSubmit={handleGoToSummary} className="space-y-4">
               {/* Auto-selected Service (changeable) */}
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
@@ -651,8 +647,8 @@ export function BookingModal({
               {/* Customer Name & Mobile Number */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                    Customer Name *
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                    Customer Name (आपका नाम) *
                   </label>
                   <input
                     type="text"
@@ -660,12 +656,12 @@ export function BookingModal({
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     placeholder="Enter your full name"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-[#0B2545] outline-none focus:border-[#0B2545]"
+                    className="w-full px-3.5 py-3 rounded-xl border border-slate-200 text-sm font-medium text-[#0B2545] outline-none focus:border-[#0B2545]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                    Mobile Number *
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                    Mobile Number (मोबाइल नंबर) *
                   </label>
                   <input
                     type="tel"
@@ -674,7 +670,7 @@ export function BookingModal({
                     value={mobile}
                     onChange={(e) => setMobile(e.target.value)}
                     placeholder="10-digit WhatsApp / Call number"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-[#0B2545] outline-none focus:border-[#0B2545]"
+                    className="w-full px-3.5 py-3 rounded-xl border border-slate-200 text-sm font-medium text-[#0B2545] outline-none focus:border-[#0B2545]"
                   />
                 </div>
               </div>
@@ -821,24 +817,17 @@ export function BookingModal({
 
               {/* CONDITIONAL ONLY: Driving Licence for Scooty / Bike */}
               {isScooty && (
-                <div className="rounded-2xl bg-[#F4F8FC] border border-blue-100 p-3.5 space-y-2">
-                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B2545]">
-                    Required Driving Licence Photo *
-                  </p>
-                  <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-slate-300 bg-white hover:border-[#0B2545] text-xs font-bold text-[#0B2545] cursor-pointer">
-                    <Upload className="w-4 h-4 text-[#D99B16]" />
-                    {uploadingDl
-                      ? 'Optimizing image...'
-                      : drivingLicenceDoc
-                        ? `Uploaded: ${drivingLicenceDoc.fileName}`
-                        : 'Upload Driving Licence Front Photo'}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => void handleUploadDrivingLicence(e.target.files?.[0])}
-                    />
-                  </label>
+                <div className="rounded-2xl bg-[#F4F8FC] border border-blue-100 p-3.5">
+                  <FileUploadField
+                    label="Driving Licence"
+                    hindiHint="ड्राइविंग लाइसेंस फोटो / PDF"
+                    helperText="Stored privately for admin verification only (up to 20 MB)"
+                    required
+                    value={drivingLicenceDoc}
+                    onSelectFile={handleUploadDrivingLicence}
+                    onRemove={() => setDrivingLicenceDoc(null)}
+                    disabled={uploadingDl}
+                  />
                 </div>
               )}
 
@@ -1044,127 +1033,68 @@ export function BookingModal({
           )}
 
           {/* =============================================================== */}
-          {/* STEP 3: UPI QR PAYMENT & "I HAVE PAID" BUTTON                   */}
+          {/* STEP 3 & STEP 4: ANIMATED PREMIUM PAYMENT & CONFIRMATION VIEW   */}
           {/* =============================================================== */}
-          {step === 'payment' && prepared && (
-            <div className="space-y-5 text-center">
-              <div className="rounded-2xl bg-[#0B2545] text-white p-4">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#F5B700]">
-                  Booking ID: {prepared.bookingId}
-                </p>
-                <p className="font-display text-2xl font-extrabold mt-1">
-                  {prepared.payableNowAmount > 0
-                    ? `Pay ${formatINR(prepared.payableNowAmount)}`
-                    : 'Submit Booking Request'}
-                </p>
-                <p className="text-xs text-blue-100 mt-0.5">
-                  {customerName} • {service.name}
-                </p>
-              </div>
+          {(step === 'payment' || step === 'success') && prepared && (
+            <div className="space-y-4">
+              <PremiumPaymentView
+                bookingId={savedBooking?.bookingId || prepared.bookingId}
+                customerName={customerName.trim()}
+                serviceTitle={service.name}
+                subTitle={
+                  selectedPackage
+                    ? `${selectedPackage.name} • ${persons} Person${persons > 1 ? 's' : ''}`
+                    : `${persons} Person${persons > 1 ? 's' : ''}`
+                }
+                dateSummary={
+                  needsCheckoutDate
+                    ? `${bookingDate} → ${endDate} (${durationDays} day${durationDays > 1 ? 's' : ''})`
+                    : bookingDate
+                }
+                totalAmount={prepared.totalAmount}
+                payableNowAmount={prepared.payableNowAmount}
+                remainingAmount={Math.max(0, prepared.totalAmount - prepared.payableNowAmount)}
+                upiId={settings.upiId}
+                upiDisplayName={settings.upiDisplayName}
+                qrDataUrl={prepared.qrDataUrl}
+                customQrImageUrl={settings.customQrImageUrl}
+                paymentInstructions={settings.paymentInstructions}
+                isInquiryOnly={prepared.payableNowAmount <= 0}
+                submitting={submitting}
+                submitted={step === 'success' && Boolean(savedBooking)}
+                error={error}
+                onBack={step === 'payment' ? () => setStep('summary') : undefined}
+                onConfirmPaid={() => void handleSubmitFinal()}
+                onDownloadPdf={
+                  savedBooking
+                    ? () =>
+                        generateBrandPdf({
+                          template: 'booking_request',
+                          booking: savedBooking,
+                          settings,
+                          service,
+                          mode: 'download',
+                        })
+                    : undefined
+                }
+                onDone={
+                  savedBooking
+                    ? () => {
+                        const id = savedBooking.bookingId;
+                        const mob = savedBooking.mobile;
+                        onClose();
+                        if (onTrackBooking) {
+                          onTrackBooking(id, mob);
+                        } else if (onGoToTrack) {
+                          onGoToTrack(id);
+                        }
+                      }
+                    : undefined
+                }
+                doneLabel="Track My Booking"
+              />
 
-              {prepared.payableNowAmount > 0 ? (
-                <div className="flex flex-col items-center space-y-3">
-                  {prepared.qrDataUrl ? (
-                    <div className="p-3.5 rounded-3xl bg-white border-2 border-[#0B2545] shadow-md">
-                      <img
-                        src={prepared.qrDataUrl}
-                        alt="Dynamic UPI QR Code"
-                        className="w-52 h-52 object-contain"
-                      />
-                    </div>
-                  ) : settings.customQrImageUrl ? (
-                    <div className="p-3.5 rounded-3xl bg-white border-2 border-[#0B2545] shadow-md">
-                      <img
-                        src={settings.customQrImageUrl}
-                        alt="Official Payment QR"
-                        className="w-52 h-52 object-contain"
-                      />
-                    </div>
-                  ) : (
-                    <div className="w-full rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-950 text-left">
-                      UPI ID is not set yet in Admin Settings. Tap <strong>&ldquo;I HAVE PAID&rdquo;</strong> to submit your booking request and receive payment details from our Rishikesh desk on WhatsApp.
-                    </div>
-                  )}
-
-                  {settings.upiId && (
-                    <p className="text-xs font-bold text-[#0B2545] inline-flex items-center gap-1.5">
-                      <QrCode className="w-3.5 h-3.5 text-[#D99B16]" />
-                      UPI ID: <span className="font-mono bg-slate-100 px-2 py-0.5 rounded-lg">{settings.upiId}</span>
-                    </p>
-                  )}
-
-                  <p className="text-xs text-slate-600 max-w-md leading-relaxed">
-                    Scan using Google Pay, PhonePe, Paytm, or any UPI app. After payment, tap <strong>&ldquo;I HAVE PAID&rdquo;</strong> below.
-                  </p>
-                </div>
-              ) : (
-                <div className="rounded-2xl bg-[#F4F8FC] border border-blue-100 p-4 text-xs text-slate-700 text-left">
-                  Click below to register your request with Booking ID <strong>{prepared.bookingId}</strong>. Our Rishikesh desk will contact you shortly with exact fare &amp; seat confirmation.
-                </div>
-              )}
-
-              <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3.5 text-left text-[11px] text-amber-950 flex items-start gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#0B2545] shrink-0 mt-0.5" />
-                <span>
-                  Your booking stays in <strong>Payment Verification Pending</strong> status until our admin manually verifies your payment in our bank/UPI account.
-                </span>
-              </div>
-
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleSubmitFinal()}
-                className="w-full py-4 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-display font-extrabold text-base shadow-lg flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    Submitting Request...
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-5 h-5" />
-                    {prepared.payableNowAmount > 0 ? 'I HAVE PAID' : 'SUBMIT BOOKING REQUEST'}
-                  </>
-                )}
-              </button>
-            </div>
-          )}
-
-          {/* =============================================================== */}
-          {/* STEP 4: BOOKING SUCCESS SCREEN                                  */}
-          {/* =============================================================== */}
-          {step === 'success' && savedBooking && (
-            <div className="space-y-5 text-center">
-              <div className="w-16 h-16 rounded-2xl bg-emerald-500 text-white flex items-center justify-center mx-auto shadow-lg">
-                <Sparkles className="w-8 h-8" />
-              </div>
-
-              <div>
-                <h3 className="font-display text-2xl font-extrabold text-[#0B2545]">
-                  Thank You! Booking Submitted
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-600 mt-1">
-                  Your payment confirmation request has been submitted. Our admin will manually verify your payment and confirm your booking.
-                </p>
-              </div>
-
-              <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-[#0B2545] text-white">
-                <span className="text-[11px] uppercase tracking-wider text-[#F5B700] font-bold">
-                  Booking ID
-                </span>
-                <span className="font-mono text-base font-extrabold">{savedBooking.bookingId}</span>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyBookingId()}
-                  className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
-                  aria-label="Copy Booking ID"
-                >
-                  {copiedId ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
-                </button>
-              </div>
-
-              <div className="space-y-2.5 pt-1">
+              {step === 'success' && savedBooking && (
                 <button
                   type="button"
                   onClick={() => setShowWhatsAppModal(true)}
@@ -1173,43 +1103,7 @@ export function BookingModal({
                   <MessageCircle className="w-4 h-4" />
                   WhatsApp / WhatsApp Business par Bhejein
                 </button>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      generateBrandPdf({
-                        template: 'booking_request',
-                        booking: savedBooking,
-                        settings,
-                        service,
-                        mode: 'download',
-                      })
-                    }
-                    className="py-3 px-4 rounded-2xl bg-[#0B2545] hover:bg-[#133A6B] text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <Download className="w-4 h-4 text-[#F5B700]" />
-                    Download Booking PDF
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const id = savedBooking.bookingId;
-                      const mob = savedBooking.mobile;
-                      onClose();
-                      if (onTrackBooking) {
-                        onTrackBooking(id, mob);
-                      } else if (onGoToTrack) {
-                        onGoToTrack(id);
-                      }
-                    }}
-                    className="py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-[#0B2545] font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    Track My Booking
-                  </button>
-                </div>
-              </div>
+              )}
             </div>
           )}
         </div>

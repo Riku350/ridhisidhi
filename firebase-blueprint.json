@@ -924,6 +924,95 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "HeroVideo": {
+      "title": "HeroVideo",
+      "description": "Homepage looping background video metadata (raw video file stored in Firebase Storage up to 200 MB)",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "videoUrl": { "type": "string", "maxLength": 2000 },
+        "storagePath": { "type": "string", "maxLength": 300 },
+        "mimeType": { "type": "string", "enum": ["video/mp4", "video/webm"] },
+        "sizeBytes": { "type": "number", "minimum": 1, "maximum": 209715200 },
+        "durationSeconds": { "type": "number", "minimum": 0, "maximum": 3600 },
+        "displayDurationSeconds": { "type": "number", "minimum": 0, "maximum": 600 },
+        "displayOrder": { "type": "number", "minimum": 0, "maximum": 999 },
+        "active": { "type": "boolean" },
+        "isHomepagePrimary": { "type": "boolean" },
+        "fallbackImageUrl": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "videoUrl",
+        "storagePath",
+        "mimeType",
+        "sizeBytes",
+        "durationSeconds",
+        "displayDurationSeconds",
+        "displayOrder",
+        "active",
+        "isHomepagePrimary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BungeeActivity": {
+      "title": "BungeeActivity",
+      "description": "Individual Bungee/Rope/Flying Fox activity or Special Adventure Combo Package managed by admin",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["individual", "combo"] },
+        "price": { "type": "number", "minimum": 1, "maximum": 500000 },
+        "pricingType": { "type": "string", "enum": ["per_person", "couple"] },
+        "includesText": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "imageUrl": { "type": "string", "maxLength": 700000 },
+        "highlightLabel": { "type": "string", "maxLength": 60 },
+        "active": { "type": "boolean" },
+        "sortOrder": { "type": "number", "minimum": 0, "maximum": 999 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "category",
+        "price",
+        "pricingType",
+        "includesText",
+        "description",
+        "active",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BungeeConfig": {
+      "title": "BungeeConfig",
+      "description": "Admin-managed Bungee & Adventure Combo settings including cab departure slots, pickup info, open days, and blocked dates",
+      "type": "object",
+      "properties": {
+        "heroImageUrl": { "type": "string", "maxLength": 700000 },
+        "pickupHeadline": { "type": "string", "maxLength": 120 },
+        "pickupDetails": { "type": "string", "maxLength": 500 },
+        "cabDepartureSlots": { "type": "array" },
+        "openDaysHeadline": { "type": "string", "maxLength": 120 },
+        "openDaysDetails": { "type": "string", "maxLength": 500 },
+        "blockedDates": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "pickupHeadline",
+        "pickupDetails",
+        "cabDepartureSlots",
+        "openDaysHeadline",
+        "openDaysDetails",
+        "blockedDates",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -938,6 +1027,10 @@
     "/banners/{bannerId}": {
       "schema": { "$ref": "#/entities/HeroBanner" },
       "description": "Adaptive multi-banner hero images with natural dimensions and aspect ratios"
+    },
+    "/hero_videos/{videoId}": {
+      "schema": { "$ref": "#/entities/HeroVideo" },
+      "description": "Homepage looping background video playlist metadata (Admin write, public read)"
     },
     "/services/{serviceId}": {
       "schema": { "$ref": "#/entities/ServiceItem" },
@@ -1018,6 +1111,14 @@
     "/room_booking_lookups/{lookupKey}": {
       "schema": { "$ref": "#/entities/RoomBookingLookup" },
       "description": "SHA-256 keyed PII-minimized room booking tracker documents (get only, no listing)"
+    },
+    "/bungee_activities/{activityId}": {
+      "schema": { "$ref": "#/entities/BungeeActivity" },
+      "description": "Public Bungee Jumping, Valley Rope Jump, Flying Fox, and Adventure Combo price list managed by admins"
+    },
+    "/bungee_config/{configId}": {
+      "schema": { "$ref": "#/entities/BungeeConfig" },
+      "description": "Public Bungee cab departure slots, pickup details, open days, and admin-managed blocked dates"
     }
   }
 }

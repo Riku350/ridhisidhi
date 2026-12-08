@@ -141,6 +141,32 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidHeroVideo(data) {
+      return data.keys().hasAll([
+          'title', 'videoUrl', 'storagePath', 'mimeType', 'sizeBytes',
+          'durationSeconds', 'displayDurationSeconds', 'displayOrder',
+          'active', 'isHomepagePrimary', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'videoUrl', 'storagePath', 'mimeType', 'sizeBytes',
+          'durationSeconds', 'displayDurationSeconds', 'displayOrder',
+          'active', 'isHomepagePrimary', 'fallbackImageUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.videoUrl is string && data.videoUrl.size() >= 1 && data.videoUrl.size() <= 2000
+        && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 300
+        && data.mimeType in ['video/mp4', 'video/webm']
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 209715200
+        && data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 3600
+        && data.displayDurationSeconds is number && data.displayDurationSeconds >= 0 && data.displayDurationSeconds <= 600
+        && data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 999
+        && data.active is bool
+        && data.isHomepagePrimary is bool
+        && isOptString(data, 'fallbackImageUrl', 2000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidService(data) {
       return data.keys().hasAll([
           'slug', 'name', 'category', 'formType', 'shortDescription', 'description',
@@ -307,9 +333,13 @@ service cloud.firestore {
         && data.category in ['id_front', 'id_back', 'driving_licence', 'participant_photo', 'payment_screenshot']
         && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
         && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
-        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 5242880
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 20971520
         && isOptString(data, 'storagePath', 300)
         && isOptString(data, 'dataUrl', 700000)
+        && (
+          ('storagePath' in data && data.storagePath is string && data.storagePath.size() >= 1)
+          || ('dataUrl' in data && data.dataUrl is string && data.dataUrl.size() >= 1)
+        )
         && data.createdAt is timestamp;
     }
 
@@ -618,9 +648,13 @@ service cloud.firestore {
         && data.category in ['driving_licence_front', 'driving_licence_back', 'additional_id_proof', 'customer_live_photo']
         && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
         && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
-        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 5242880
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 20971520
         && isOptString(data, 'storagePath', 300)
         && isOptString(data, 'dataUrl', 700000)
+        && (
+          ('storagePath' in data && data.storagePath is string && data.storagePath.size() >= 1)
+          || ('dataUrl' in data && data.dataUrl is string && data.dataUrl.size() >= 1)
+        )
         && data.createdAt is timestamp;
     }
 
@@ -775,6 +809,49 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidBungeeActivity(data) {
+      return data.keys().hasAll([
+          'name', 'category', 'price', 'pricingType', 'includesText',
+          'description', 'active', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'category', 'price', 'pricingType', 'includesText',
+          'description', 'imageUrl', 'highlightLabel', 'active', 'sortOrder',
+          'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+        && data.category in ['individual', 'combo']
+        && data.price is number && data.price >= 1 && data.price <= 500000
+        && data.pricingType in ['per_person', 'couple']
+        && data.includesText is string && data.includesText.size() >= 2 && data.includesText.size() <= 160
+        && data.description is string && data.description.size() <= 1200
+        && isOptString(data, 'imageUrl', 700000)
+        && isOptString(data, 'highlightLabel', 60)
+        && data.active is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 999
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBungeeConfig(data) {
+      return data.keys().hasAll([
+          'pickupHeadline', 'pickupDetails', 'cabDepartureSlots',
+          'openDaysHeadline', 'openDaysDetails', 'blockedDates', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'heroImageUrl', 'pickupHeadline', 'pickupDetails', 'cabDepartureSlots',
+          'openDaysHeadline', 'openDaysDetails', 'blockedDates', 'updatedAt'
+        ])
+        && isOptString(data, 'heroImageUrl', 700000)
+        && data.pickupHeadline is string && data.pickupHeadline.size() >= 2 && data.pickupHeadline.size() <= 120
+        && data.pickupDetails is string && data.pickupDetails.size() >= 2 && data.pickupDetails.size() <= 500
+        && isStringList(data.cabDepartureSlots, 16)
+        && data.openDaysHeadline is string && data.openDaysHeadline.size() >= 2 && data.openDaysHeadline.size() <= 120
+        && data.openDaysDetails is string && data.openDaysDetails.size() >= 2 && data.openDaysDetails.size() <= 500
+        && isStringList(data.blockedDates, 120)
+        && data.updatedAt is timestamp;
+    }
+
     function isValidRoomBookingKeys(data) {
       return data.keys().hasAll([
           'bookingId', 'lookupKey', 'roomId', 'roomName', 'roomCategory',
@@ -919,6 +996,17 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(bannerId);
     }
 
+    // 24/7 Looping Homepage Background Videos (Public read, Admin-only write)
+    match /hero_videos/{videoId} {
+      allow get: if isValidId(videoId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(videoId) && isValidHeroVideo(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(videoId) && isValidHeroVideo(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(videoId);
+    }
+
     match /services/{serviceId} {
       allow get: if isValidId(serviceId);
       allow list: if true;
@@ -964,8 +1052,7 @@ service cloud.firestore {
         && (!('adminNotes' in incoming()) || incoming().adminNotes == '')
         && (!('rejectionReason' in incoming()) || incoming().rejectionReason == '')
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && existsAfter(/databases/$(database)/documents/booking_lookups/$(incoming().lookupKey));
+        && incoming().updatedAt == request.time;
       allow update: if isAdmin()
         && isValidBookingId(bookingId)
         && isValidBooking(incoming())
@@ -1117,7 +1204,6 @@ service cloud.firestore {
           || (
             incoming().source == 'booking'
             && isValidRentalBookingId(incoming().bookingId)
-            && existsAfter(/databases/$(database)/documents/rental_bookings/$(incoming().bookingId))
           )
         );
       allow update: if isAdmin() && isValidId(lockId)
@@ -1140,8 +1226,7 @@ service cloud.firestore {
         && (!('adminNotes' in incoming()) || incoming().adminNotes == '')
         && (!('rejectionReason' in incoming()) || incoming().rejectionReason == '')
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && existsAfter(/databases/$(database)/documents/rental_booking_lookups/$(incoming().lookupKey));
+        && incoming().updatedAt == request.time;
       allow update: if isAdmin()
         && isValidRentalBookingId(bookingId)
         && isValidRentalBooking(incoming())
@@ -1221,7 +1306,6 @@ service cloud.firestore {
           || (
             incoming().source == 'booking'
             && isValidRoomBookingId(incoming().bookingId)
-            && existsAfter(/databases/$(database)/documents/room_bookings/$(incoming().bookingId))
           )
         );
       allow update: if isAdmin() && isValidId(allocId)
@@ -1242,8 +1326,7 @@ service cloud.firestore {
         && (!('adminNotes' in incoming()) || incoming().adminNotes == '')
         && (!('rejectionReason' in incoming()) || incoming().rejectionReason == '')
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && existsAfter(/databases/$(database)/documents/room_booking_lookups/$(incoming().lookupKey));
+        && incoming().updatedAt == request.time;
       allow update: if isAdmin()
         && isValidRoomBookingId(bookingId)
         && isValidRoomBooking(incoming())
@@ -1280,6 +1363,30 @@ service cloud.firestore {
           'bookingStatus', 'paymentStatus', 'rejectionReason', 'timeline', 'updatedAt'
         ]);
       allow delete: if false;
+    }
+
+    // =========================================================================
+    // 6. BUNGEE JUMPING & ADVENTURE COMBOS COLLECTIONS
+    // =========================================================================
+
+    // Public Bungee & Adventure Combo Price List (Admin Managed)
+    match /bungee_activities/{activityId} {
+      allow get: if isValidId(activityId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(activityId) && isValidBungeeActivity(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(activityId) && isValidBungeeActivity(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(activityId);
+    }
+
+    // Public Bungee Cab Slots, Pickup Info & Blocked Dates (Admin Managed)
+    match /bungee_config/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(configId) && isValidBungeeConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(configId);
     }
   }
 }
