@@ -19,13 +19,19 @@ import {
   OperationType,
   uploadPrivateDocToStorageIfEnabled,
 } from './firebase';
-import { DEFAULT_GALLERY_ITEMS, DEFAULT_SERVICES_STRUCTURE, DEFAULT_SETTINGS } from './defaults';
+import {
+  DEFAULT_BANNERS,
+  DEFAULT_GALLERY_ITEMS,
+  DEFAULT_SERVICES_STRUCTURE,
+  DEFAULT_SETTINGS,
+} from './defaults';
 import type {
   BookingLookupRecord,
   BookingRecord,
   BookingStatus,
   BookingStatusLog,
   GalleryPhoto,
+  HeroBanner,
   Offer,
   ParticipantDraft,
   ParticipantRecord,
@@ -42,12 +48,14 @@ import type {
 
 export interface PublicSiteData {
   settings: WebsiteSettings;
+  banners: HeroBanner[];
   services: ServiceItem[];
   packages: ServicePackage[];
   offers: Offer[];
   gallery: GalleryPhoto[];
   hasDbServices: boolean;
   hasDbSettings: boolean;
+  hasDbBanners: boolean;
 }
 
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
@@ -63,6 +71,8 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
 export async function fetchPublicSiteData(): Promise<PublicSiteData> {
   let settings: WebsiteSettings = { ...DEFAULT_SETTINGS };
   let hasDbSettings = false;
+  let banners: HeroBanner[] = [];
+  let hasDbBanners = false;
   let services: ServiceItem[] = [];
   let hasDbServices = false;
   let packages: ServicePackage[] = [];
@@ -77,6 +87,22 @@ export async function fetchPublicSiteData(): Promise<PublicSiteData> {
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, 'website_settings/main');
+  }
+
+  try {
+    const bannerSnap = await getDocs(query(collection(db, 'banners'), limit(30)));
+    if (!bannerSnap.empty) {
+      hasDbBanners = true;
+      banners = bannerSnap.docs
+        .map((d) => ({ ...(d.data() as HeroBanner), id: d.id }))
+        .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99));
+    } else {
+      banners = DEFAULT_BANNERS;
+    }
+  } catch (error) {
+    // Graceful fallback if banners rules are rolling out
+    console.warn('Unable to read banners collection, using defaults:', error);
+    banners = DEFAULT_BANNERS;
   }
 
   try {
@@ -122,12 +148,14 @@ export async function fetchPublicSiteData(): Promise<PublicSiteData> {
 
   return {
     settings,
+    banners,
     services,
     packages,
     offers,
     gallery,
     hasDbServices,
     hasDbSettings,
+    hasDbBanners,
   };
 }
 
@@ -162,8 +190,7 @@ export interface SubmitBookingInput {
   payableNowAmount: number;
   paymentOption: PaymentOption;
   upiIdUsed: string;
-  utrNumber: string;
-  paymentScreenshot: UploadedDocDraft | null;
+  confirmationMethod: 'i_have_paid_button' | 'inquiry_request';
   participants: ParticipantDraft[];
   privacyConsent: boolean;
 }
@@ -210,7 +237,7 @@ export async function submitCustomerBooking(input: SubmitBookingInput): Promise<
     return draft.docId;
   };
 
-  const screenshotDocId = await registerDoc(input.paymentScreenshot);
+  const isPaymentClicked = input.confirmationMethod === 'i_have_paid_button' && input.payableNowAmount > 0;
 
   const normalizedParticipants: {
     id: string;
@@ -311,10 +338,9 @@ export async function submitCustomerBooking(input: SubmitBookingInput): Promise<
     {
       step: 'Payment Verification Pending',
       timestamp: nowIso,
-      note:
-        input.utrNumber.trim()
-          ? `Payment reference (${input.utrNumber.trim()}) submitted for manual desk verification.`
-          : 'Awaiting manual payment/quote verification by our Rishikesh desk.',
+      note: isPaymentClicked
+        ? 'Customer clicked "I HAVE PAID" — payment verification pending manual admin check.'
+        : 'Booking request submitted — awaiting manual quote & verification by our Rishikesh desk.',
     },
   ];
 
@@ -327,6 +353,9 @@ export async function submitCustomerBooking(input: SubmitBookingInput): Promise<
     bookingDate: input.bookingDate,
     endDate: input.endDate || undefined,
     guestCount: Math.max(1, input.adults + input.children),
+    subtotal: Math.max(0, Math.round(input.subtotal)),
+    additionalCharges: Math.max(0, Math.round(input.additionalCharges)),
+    discountAmount: Math.max(0, Math.round(input.discountAmount)),
     totalAmount: Math.max(0, Math.round(input.totalAmount)),
     payableNowAmount: Math.max(0, Math.min(Math.round(input.totalAmount), Math.round(input.payableNowAmount))),
     paymentStatus: initialPaymentStatus,
@@ -344,8 +373,7 @@ export async function submitCustomerBooking(input: SubmitBookingInput): Promise<
     amountClaimed: Math.max(0, Math.round(input.payableNowAmount)),
     paymentOption: input.paymentOption,
     upiIdUsed: input.upiIdUsed.trim().slice(0, 120) || undefined,
-    utrNumber: input.utrNumber.trim().slice(0, 80) || undefined,
-    screenshotDocId,
+    confirmationMethod: input.confirmationMethod,
     status: initialPaymentStatus,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -357,9 +385,9 @@ export async function submitCustomerBooking(input: SubmitBookingInput): Promise<
     newStatus: initialStatus,
     actionType: 'booking_submitted',
     actorEmail: 'customer',
-    note: input.utrNumber.trim()
-      ? `Customer submitted booking with UTR: ${input.utrNumber.trim()}`
-      : 'Customer submitted booking request.',
+    note: isPaymentClicked
+      ? 'Customer clicked "I HAVE PAID" button — awaiting manual admin UPI/bank verification.'
+      : 'Customer submitted booking inquiry request.',
     createdAt: serverTimestamp(),
   });
 
@@ -562,6 +590,7 @@ export async function adminUpdateBookingStatus(params: {
 export async function adminSaveWebsiteSettings(settings: WebsiteSettings): Promise<void> {
   const payload = stripUndefined({
     businessName: settings.businessName.trim().slice(0, 120),
+    ownerName: (settings.ownerName || 'PREM SAGAR KUSHWAHA').trim().slice(0, 120),
     tagline: settings.tagline.trim().slice(0, 180),
     heroTitle: settings.heroTitle.trim().slice(0, 180),
     heroSubtitle: settings.heroSubtitle.trim().slice(0, 320),
@@ -589,6 +618,113 @@ export async function adminSaveWebsiteSettings(settings: WebsiteSettings): Promi
     await setDoc(doc(db, 'website_settings', 'main'), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'website_settings/main');
+  }
+}
+
+export async function adminSaveBanner(banner: HeroBanner): Promise<void> {
+  const bannerId =
+    banner.id && /^[a-zA-Z0-9_-]+$/.test(banner.id)
+      ? banner.id
+      : `banner_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+  const desktopW = Math.max(50, Math.min(12000, Math.round(Number(banner.desktopWidth) || 1600)));
+  const desktopH = Math.max(50, Math.min(12000, Math.round(Number(banner.desktopHeight) || 900)));
+  const desktopRatio = Number(
+    Math.max(0.06, Math.min(20, Number(banner.desktopAspectRatio) || desktopW / desktopH)).toFixed(4)
+  );
+
+  const hasMobile = Boolean(banner.mobileImageUrl && banner.mobileImageUrl.trim().length > 0);
+  const mobileW = hasMobile ? Math.max(50, Math.min(12000, Math.round(Number(banner.mobileWidth) || 1080))) : undefined;
+  const mobileH = hasMobile ? Math.max(50, Math.min(12000, Math.round(Number(banner.mobileHeight) || 1080))) : undefined;
+  const mobileRatio =
+    hasMobile && mobileW && mobileH
+      ? Number(Math.max(0.06, Math.min(20, Number(banner.mobileAspectRatio) || mobileW / mobileH)).toFixed(4))
+      : undefined;
+
+  const ref = doc(db, 'banners', bannerId);
+
+  try {
+    const existingSnap = await getDoc(ref);
+    const createdAtValue = existingSnap.exists()
+      ? (existingSnap.data() as HeroBanner).createdAt || serverTimestamp()
+      : serverTimestamp();
+
+    const payload = stripUndefined({
+      title: (banner.title || '').trim().slice(0, 180) || undefined,
+      subtitle: (banner.subtitle || '').trim().slice(0, 320) || undefined,
+      buttonText: (banner.buttonText || '').trim().slice(0, 60) || undefined,
+      buttonDestination: (banner.buttonDestination || '').trim().slice(0, 120) || undefined,
+      desktopImageUrl: banner.desktopImageUrl.slice(0, 700000),
+      desktopWidth: desktopW,
+      desktopHeight: desktopH,
+      desktopAspectRatio: desktopRatio,
+      mobileImageUrl: hasMobile ? banner.mobileImageUrl!.slice(0, 700000) : undefined,
+      mobileWidth: mobileW,
+      mobileHeight: mobileH,
+      mobileAspectRatio: mobileRatio,
+      displayMode: banner.displayMode || 'fit_full',
+      priority: Math.max(0, Math.min(999, Math.round(Number(banner.priority) || 1))),
+      active: Boolean(banner.active),
+      createdAt: createdAtValue,
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `banners/${bannerId}`);
+  }
+}
+
+export async function adminDeleteBanner(bannerId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'banners', bannerId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `banners/${bannerId}`);
+  }
+}
+
+export async function adminReorderBanners(orderedBanners: HeroBanner[]): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    for (let i = 0; i < orderedBanners.length; i++) {
+      const b = orderedBanners[i];
+      const ref = doc(db, 'banners', b.id);
+      const snap = await getDoc(ref);
+      const createdAtVal = snap.exists()
+        ? (snap.data() as HeroBanner).createdAt || serverTimestamp()
+        : serverTimestamp();
+      const desktopW = Math.max(50, Math.min(12000, Math.round(Number(b.desktopWidth) || 1600)));
+      const desktopH = Math.max(50, Math.min(12000, Math.round(Number(b.desktopHeight) || 900)));
+      const desktopRatio = Number(
+        Math.max(0.06, Math.min(20, Number(b.desktopAspectRatio) || desktopW / desktopH)).toFixed(4)
+      );
+      const hasMobile = Boolean(b.mobileImageUrl && b.mobileImageUrl.trim().length > 0);
+      batch.set(
+        ref,
+        stripUndefined({
+          title: b.title || undefined,
+          subtitle: b.subtitle || undefined,
+          buttonText: b.buttonText || undefined,
+          buttonDestination: b.buttonDestination || undefined,
+          desktopImageUrl: b.desktopImageUrl.slice(0, 700000),
+          desktopWidth: desktopW,
+          desktopHeight: desktopH,
+          desktopAspectRatio: desktopRatio,
+          mobileImageUrl: hasMobile ? b.mobileImageUrl!.slice(0, 700000) : undefined,
+          mobileWidth: hasMobile ? b.mobileWidth : undefined,
+          mobileHeight: hasMobile ? b.mobileHeight : undefined,
+          mobileAspectRatio: hasMobile ? b.mobileAspectRatio : undefined,
+          displayMode: b.displayMode || 'fit_full',
+          priority: i + 1,
+          active: Boolean(b.active),
+          createdAt: createdAtVal,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'banners');
   }
 }
 

@@ -36,9 +36,10 @@ export function AdminSiteAndGalleryView({
   const [newImageUrl, setNewImageUrl] = useState('');
   const [consentChecked, setConsentChecked] = useState(true);
   const [savingPhoto, setSavingPhoto] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
-    setForm({ ...settings });
+    setForm({ ...settings, ownerName: settings.ownerName || 'PREM SAGAR KUSHWAHA' });
   }, [settings]);
 
   const handleUploadSettingImage = async (
@@ -127,9 +128,13 @@ export function AdminSiteAndGalleryView({
       notify('Add your own Firestore gallery photos to override the initial starter photos.', 'info');
       return;
     }
-    if (!window.confirm(`Delete "${photo.title}" from the gallery?`)) return;
+    if (confirmDeleteId !== photo.id) {
+      setConfirmDeleteId(photo.id);
+      return;
+    }
     try {
       await adminDeleteGalleryPhoto(photo.id);
+      setConfirmDeleteId(null);
       await onRefreshSite();
       notify('Gallery photo removed.', 'info');
     } catch (err) {
@@ -247,9 +252,14 @@ export function AdminSiteAndGalleryView({
                   type="button"
                   onClick={() => void handleDeleteGallery(photo)}
                   aria-label={`Delete ${photo.title}`}
-                  className="p-1.5 text-red-600 border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer shrink-0"
+                  className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer shrink-0 flex items-center gap-1 ${
+                    confirmDeleteId === photo.id
+                      ? 'bg-rose-600 text-white'
+                      : 'text-rose-600 border border-rose-200 hover:bg-rose-50'
+                  }`}
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {confirmDeleteId === photo.id ? 'Confirm?' : ''}
                 </button>
               </div>
             </div>
@@ -265,7 +275,7 @@ export function AdminSiteAndGalleryView({
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
         <h2 className="font-display text-lg font-semibold text-slate-900">Website Branding & Hero Content</h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Business Name</label>
             <input
@@ -274,6 +284,17 @@ export function AdminSiteAndGalleryView({
               value={form.businessName}
               onChange={(e) => setForm({ ...form, businessName: e.target.value })}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Owner Name</label>
+            <input
+              type="text"
+              required
+              value={form.ownerName || ''}
+              onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
+              placeholder="PREM SAGAR KUSHWAHA"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-semibold"
             />
           </div>
           <div>

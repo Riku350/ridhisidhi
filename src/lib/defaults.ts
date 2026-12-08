@@ -1,4 +1,4 @@
-import type { GalleryPhoto, ServiceItem, WebsiteSettings } from '../types/models';
+import type { GalleryPhoto, HeroBanner, ServiceItem, WebsiteSettings } from '../types/models';
 
 export const ASSET_IMAGES = {
   hero: '/src/assets/images/hero_rishikesh_ganga_1796728754159.jpg',
@@ -11,6 +11,7 @@ export const ASSET_IMAGES = {
 
 export const DEFAULT_SETTINGS: WebsiteSettings = {
   businessName: 'RIDDHI SIDDHI YATRA CLUB',
+  ownerName: 'PREM SAGAR KUSHWAHA',
   tagline: 'Your Journey, Our Responsibility.',
   heroTitle: 'EXPLORE RISHIKESH WITH RIDDHI SIDDHI YATRA CLUB',
   heroSubtitle: 'Adventure, Spirituality & Unforgettable Travel Experiences – All in One Place.',
@@ -22,12 +23,12 @@ export const DEFAULT_SETTINGS: WebsiteSettings = {
   callNumber: '9458105749',
   address: 'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh, Uttarakhand, India.',
   aboutText:
-    'Rooted beside the sacred Ganga near Laxman Jhula in Rishikesh, Riddhi Siddhi Yatra Club curates safe whitewater rafting expeditions, Himalayan bungee jumps, serene riverside camps, Chardham pilgrimages, and end-to-end transport coordination. Every itinerary is handled locally by our Rishikesh ground team with transparent verification and personal care.',
+    'Founded and led by Prem Sagar Kushwaha beside the sacred Ganga near Laxman Jhula in Rishikesh, Riddhi Siddhi Yatra Club curates safe whitewater rafting expeditions, Himalayan bungee jumps, serene riverside camps, Chardham pilgrimages, and end-to-end transport coordination. Every journey is overseen locally by our Rishikesh team with transparent verification and personal hospitality.',
   upiId: '',
   upiDisplayName: 'Riddhi Siddhi Yatra Club',
   customQrImageUrl: '',
   paymentInstructions:
-    'Scan the UPI QR code using Google Pay, PhonePe, Paytm, or any BHIM UPI app for the exact amount displayed. After payment, enter your 12-digit UTR / Reference Number and upload your payment screenshot for manual verification by our Rishikesh desk.',
+    'Scan the dynamic UPI QR code below using Google Pay, PhonePe, Paytm, or any BHIM UPI app to pay the exact payable amount. Once your UPI payment is done, simply tap "I HAVE PAID" to send a verification request to our Rishikesh desk.',
   advancePaymentPercent: 30,
   allowPartialPayment: true,
   refundPolicy:
@@ -35,8 +36,25 @@ export const DEFAULT_SETTINGS: WebsiteSettings = {
   privacyPolicy:
     'Riddhi Siddhi Yatra Club collects personal details and government identity proofs strictly when required for Uttarakhand forest/rafting permits, vehicle rental verification, Chardham Yatra registration, or carrier ticketing. Uploaded ID documents and participant photos are stored in restricted private storage accessible solely to authorized administrators and are never shared publicly.',
   termsPolicy:
-    'All adventure activities require participants to follow guide safety briefings and meet minimum age and health criteria. Bookings remain in Payment Verification Pending status until our team verifies the UPI payment receipt manually. Train, flight, and bus requests are confirmed only after actual seat availability and official ticket issuance.',
+    'All adventure activities require participants to follow guide safety briefings and meet minimum age and health criteria. Clicking "I HAVE PAID" submits a verification request; bookings remain in Payment Verification Pending status until our team manually verifies the payment in our bank/UPI account. Train, flight, and bus requests are confirmed only after actual seat availability and official ticket issuance.',
 };
+
+export const DEFAULT_BANNERS: HeroBanner[] = [
+  {
+    id: 'default-hero-1',
+    title: 'EXPLORE RISHIKESH WITH RIDDHI SIDDHI YATRA CLUB',
+    subtitle: 'Adventure, Spirituality & Unforgettable Travel Experiences – All in One Place.',
+    buttonText: 'Book Your Experience',
+    buttonDestination: 'book',
+    desktopImageUrl: ASSET_IMAGES.hero,
+    desktopWidth: 1600,
+    desktopHeight: 900,
+    desktopAspectRatio: 1.7778,
+    displayMode: 'fit_full',
+    priority: 1,
+    active: true,
+  },
+];
 
 /**
  * Core catalog structure for all 12 required services.

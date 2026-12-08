@@ -192,6 +192,112 @@ export async function compressPublicImage(file: File): Promise<string> {
   return compressImageToDataUrl(file, 1400, 0.8);
 }
 
+export interface DetectedBannerImage {
+  dataUrl: string;
+  width: number;
+  height: number;
+  aspectRatio: number;
+}
+
+/**
+ * Reads natural pixel dimensions of any image URL (used when admin pastes an external banner URL).
+ */
+export function readImageDimensionsFromUrl(
+  imageUrl: string
+): Promise<{ width: number; height: number; aspectRatio: number }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const width = Math.max(50, img.naturalWidth || 1200);
+      const height = Math.max(50, img.naturalHeight || 500);
+      resolve({
+        width,
+        height,
+        aspectRatio: Number((width / height).toFixed(4)),
+      });
+    };
+    img.onerror = () => reject(new Error('Could not load image from the provided URL.'));
+    img.src = imageUrl;
+  });
+}
+
+/**
+ * Detects exact natural width, height, and aspect ratio of ANY uploaded banner image
+ * (1920x600, 1600x500, 1080x1080, 1080x1920, etc.) and compresses without EVER cropping or distorting.
+ */
+export function prepareBannerImageUpload(file: File): Promise<DetectedBannerImage> {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    return Promise.reject(new Error('Please upload a JPG, PNG, or WebP banner image.'));
+  }
+  if (file.size > 12 * 1024 * 1024) {
+    return Promise.reject(new Error('Banner image must be smaller than 12 MB.'));
+  }
+
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      try {
+        const naturalWidth = Math.max(50, img.naturalWidth || img.width);
+        const naturalHeight = Math.max(50, img.naturalHeight || img.height);
+        const aspectRatio = Number((naturalWidth / naturalHeight).toFixed(4));
+
+        // Preserve exact aspect ratio while scaling down only if very large so Firestore stays fast & under 700KB
+        let targetW = naturalWidth;
+        let targetH = naturalHeight;
+        const maxSide = 1920;
+        if (targetW > maxSide || targetH > maxSide) {
+          const ratio = Math.min(maxSide / targetW, maxSide / targetH);
+          targetW = Math.max(50, Math.round(targetW * ratio));
+          targetH = Math.max(50, Math.round(targetH * ratio));
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error('Unable to process banner image.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        const mime = file.type === 'image/png' ? 'image/jpeg' : file.type === 'image/webp' ? 'image/webp' : 'image/jpeg';
+        let output = canvas.toDataURL(mime, 0.84);
+        if (output.length > 660000) {
+          output = canvas.toDataURL('image/jpeg', 0.68);
+        }
+        if (output.length > 660000) {
+          // One more proportional resize step while keeping exact naturalWidth/naturalHeight metadata
+          const shrink = Math.sqrt(600000 / output.length);
+          canvas.width = Math.max(50, Math.round(targetW * shrink));
+          canvas.height = Math.max(50, Math.round(targetH * shrink));
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          output = canvas.toDataURL('image/jpeg', 0.65);
+        }
+
+        URL.revokeObjectURL(objectUrl);
+        resolve({
+          dataUrl: output,
+          width: naturalWidth,
+          height: naturalHeight,
+          aspectRatio,
+        });
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Could not decode the selected banner image.'));
+    };
+    img.src = objectUrl;
+  });
+}
+
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

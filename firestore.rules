@@ -80,13 +80,14 @@ service cloud.firestore {
           'upiDisplayName', 'advancePaymentPercent', 'allowPartialPayment', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'businessName', 'tagline', 'heroTitle', 'heroSubtitle', 'heroImageUrl',
+          'businessName', 'ownerName', 'tagline', 'heroTitle', 'heroSubtitle', 'heroImageUrl',
           'bannerText', 'logoUrl', 'email', 'whatsappNumber', 'callNumber',
           'address', 'aboutText', 'upiId', 'upiDisplayName', 'customQrImageUrl',
           'paymentInstructions', 'advancePaymentPercent', 'allowPartialPayment',
           'refundPolicy', 'privacyPolicy', 'termsPolicy', 'updatedAt'
         ])
         && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 120
+        && isOptString(data, 'ownerName', 120)
         && data.tagline is string && data.tagline.size() <= 180
         && data.heroTitle is string && data.heroTitle.size() >= 5 && data.heroTitle.size() <= 180
         && data.heroSubtitle is string && data.heroSubtitle.size() <= 320
@@ -107,6 +108,36 @@ service cloud.firestore {
         && isOptString(data, 'refundPolicy', 4000)
         && isOptString(data, 'privacyPolicy', 4000)
         && isOptString(data, 'termsPolicy', 4000)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBanner(data) {
+      return data.keys().hasAll([
+          'desktopImageUrl', 'desktopWidth', 'desktopHeight', 'desktopAspectRatio',
+          'displayMode', 'priority', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'subtitle', 'buttonText', 'buttonDestination',
+          'desktopImageUrl', 'desktopWidth', 'desktopHeight', 'desktopAspectRatio',
+          'mobileImageUrl', 'mobileWidth', 'mobileHeight', 'mobileAspectRatio',
+          'displayMode', 'priority', 'active', 'createdAt', 'updatedAt'
+        ])
+        && isOptString(data, 'title', 180)
+        && isOptString(data, 'subtitle', 320)
+        && isOptString(data, 'buttonText', 60)
+        && isOptString(data, 'buttonDestination', 120)
+        && data.desktopImageUrl is string && data.desktopImageUrl.size() >= 1 && data.desktopImageUrl.size() <= 700000
+        && data.desktopWidth is number && data.desktopWidth >= 50 && data.desktopWidth <= 12000
+        && data.desktopHeight is number && data.desktopHeight >= 50 && data.desktopHeight <= 12000
+        && data.desktopAspectRatio is number && data.desktopAspectRatio > 0.05 && data.desktopAspectRatio <= 20
+        && isOptString(data, 'mobileImageUrl', 700000)
+        && isOptNumber(data, 'mobileWidth', 0, 12000)
+        && isOptNumber(data, 'mobileHeight', 0, 12000)
+        && isOptNumber(data, 'mobileAspectRatio', 0, 20)
+        && data.displayMode in ['fit_full', 'responsive_cover', 'natural_aspect']
+        && data.priority is number && data.priority >= 0 && data.priority <= 999
+        && data.active is bool
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -286,8 +317,8 @@ service cloud.firestore {
       return data.keys().hasAll(['bookingId', 'amountExpected', 'amountClaimed', 'paymentOption', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'bookingId', 'amountExpected', 'amountClaimed', 'paymentOption',
-          'upiIdUsed', 'utrNumber', 'screenshotDocId', 'status',
-          'verifiedBy', 'rejectionReason', 'createdAt', 'updatedAt'
+          'upiIdUsed', 'utrNumber', 'screenshotDocId', 'confirmationMethod',
+          'status', 'verifiedBy', 'rejectionReason', 'createdAt', 'updatedAt'
         ])
         && isValidBookingId(data.bookingId)
         && data.amountExpected is number && data.amountExpected >= 0 && data.amountExpected <= 50000000
@@ -296,6 +327,7 @@ service cloud.firestore {
         && isOptString(data, 'upiIdUsed', 120)
         && isOptString(data, 'utrNumber', 80)
         && isOptString(data, 'screenshotDocId', 128)
+        && (!('confirmationMethod' in data) || data.confirmationMethod in ['i_have_paid_button', 'inquiry_request', 'legacy_utr'])
         && data.status in ['Payment Verification Pending', 'Payment Verified', 'Payment Rejected']
         && isOptString(data, 'verifiedBy', 160)
         && isOptString(data, 'rejectionReason', 500)
@@ -312,7 +344,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'bookingId', 'customerDisplayName', 'serviceName', 'serviceCategory',
-          'packageName', 'bookingDate', 'endDate', 'guestCount', 'totalAmount',
+          'packageName', 'bookingDate', 'endDate', 'guestCount',
+          'subtotal', 'additionalCharges', 'discountAmount', 'totalAmount',
           'payableNowAmount', 'paymentStatus', 'bookingStatus', 'isTicketRequest',
           'rejectionReason', 'timeline', 'createdAt', 'updatedAt'
         ])
@@ -324,6 +357,9 @@ service cloud.firestore {
         && data.bookingDate is string && data.bookingDate.size() == 10 && data.bookingDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && isOptString(data, 'endDate', 10)
         && data.guestCount is number && data.guestCount >= 1 && data.guestCount <= 200
+        && isOptNumber(data, 'subtotal', 0, 50000000)
+        && isOptNumber(data, 'additionalCharges', 0, 10000000)
+        && isOptNumber(data, 'discountAmount', 0, 50000000)
         && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 50000000
         && data.payableNowAmount is number && data.payableNowAmount >= 0 && data.payableNowAmount <= data.totalAmount
         && data.paymentStatus in ['Payment Verification Pending', 'Payment Verified', 'Payment Rejected']
@@ -393,13 +429,11 @@ service cloud.firestore {
     // 3. COLLECTION RULES
     // =========================================================================
 
-    // Startup connectivity check document
     match /test/connection {
       allow get: if true;
       allow list, write: if false;
     }
 
-    // Admin registry (Strictly restricted to verified admin emails)
     match /admins/{adminId} {
       allow get: if isAdmin() && isValidId(adminId);
       allow list: if isAdmin();
@@ -408,7 +442,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Website settings (Public read for storefront, Admin-only write)
     match /website_settings/{settingId} {
       allow get: if isValidId(settingId);
       allow list: if false;
@@ -417,7 +450,17 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Services catalog (Public read, Admin-only write)
+    // Adaptive Homepage Banners (Public read, Admin-only write)
+    match /banners/{bannerId} {
+      allow get: if isValidId(bannerId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(bannerId) && isValidBanner(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(bannerId) && isValidBanner(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(bannerId);
+    }
+
     match /services/{serviceId} {
       allow get: if isValidId(serviceId);
       allow list: if true;
@@ -426,7 +469,6 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(serviceId);
     }
 
-    // Service packages (Public read, Admin-only write)
     match /packages/{packageId} {
       allow get: if isValidId(packageId);
       allow list: if true;
@@ -437,7 +479,6 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(packageId);
     }
 
-    // Offers (Public read, Admin-only write)
     match /offers/{offerId} {
       allow get: if isValidId(offerId);
       allow list: if true;
@@ -446,7 +487,6 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(offerId);
     }
 
-    // Gallery (Public read, Admin-only write)
     match /gallery/{photoId} {
       allow get: if isValidId(photoId);
       allow list: if true;
@@ -455,7 +495,6 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(photoId);
     }
 
-    // Bookings (Zero-login customer creation with strict initial states + Admin-only read/update)
     match /bookings/{bookingId} {
       allow get: if isAdmin() && isValidBookingId(bookingId);
       allow list: if isAdmin();
@@ -481,7 +520,6 @@ service cloud.firestore {
         ]);
       allow delete: if false;
 
-      // Participants subcollection (Master Gate: must link to existing/created booking; Admin read only)
       match /participants/{participantId} {
         allow get: if isAdmin() && isValidBookingId(bookingId) && isValidId(participantId);
         allow list: if isAdmin() && isValidBookingId(bookingId);
@@ -494,7 +532,6 @@ service cloud.firestore {
       }
     }
 
-    // Restricted customer documents (ID proofs, driving licences, participant photos, payment screenshots)
     match /private_documents/{docId} {
       allow get: if isAdmin() && isValidId(docId);
       allow list: if isAdmin();
@@ -506,7 +543,6 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(docId);
     }
 
-    // Payments (Customer submits pending record atomically with booking; Admin verifies/rejects)
     match /payments/{paymentId} {
       allow get: if isAdmin() && isValidId(paymentId);
       allow list: if isAdmin();
@@ -530,7 +566,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Booking Lookup (SHA-256 keyed, NO listing, PII-minimized tracking)
     match /booking_lookups/{lookupKey} {
       allow get: if isValidLookupKey(lookupKey);
       allow list: if false;
@@ -553,7 +588,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Booking Status & Admin Audit Logs (Append-only, Admin read only)
     match /booking_status_logs/{logId} {
       allow get: if isAdmin() && isValidId(logId);
       allow list: if isAdmin();

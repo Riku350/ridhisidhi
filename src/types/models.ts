@@ -34,8 +34,39 @@ export type GalleryCategory =
   | 'ganga_aarti'
   | 'customer_experience';
 
+export type BannerDisplayMode = 'fit_full' | 'responsive_cover' | 'natural_aspect';
+
+export type PdfTemplateType =
+  | 'booking_request'
+  | 'payment_receipt'
+  | 'confirmed_voucher'
+  | 'travel_itinerary'
+  | 'customer_invoice';
+
+export interface HeroBanner {
+  id: string;
+  title?: string;
+  subtitle?: string;
+  buttonText?: string;
+  buttonDestination?: string;
+  desktopImageUrl: string;
+  desktopWidth: number;
+  desktopHeight: number;
+  desktopAspectRatio: number;
+  mobileImageUrl?: string;
+  mobileWidth?: number;
+  mobileHeight?: number;
+  mobileAspectRatio?: number;
+  displayMode: BannerDisplayMode;
+  priority: number;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface WebsiteSettings {
   businessName: string;
+  ownerName?: string;
   tagline: string;
   heroTitle: string;
   heroSubtitle: string;
@@ -243,6 +274,7 @@ export interface PaymentRecord {
   upiIdUsed?: string;
   utrNumber?: string;
   screenshotDocId?: string;
+  confirmationMethod?: 'i_have_paid_button' | 'inquiry_request' | 'legacy_utr';
   status: PaymentStatus;
   verifiedBy?: string;
   rejectionReason?: string;
@@ -259,6 +291,9 @@ export interface BookingLookupRecord {
   bookingDate: string;
   endDate?: string;
   guestCount: number;
+  subtotal?: number;
+  additionalCharges?: number;
+  discountAmount?: number;
   totalAmount: number;
   payableNowAmount: number;
   paymentStatus: PaymentStatus;

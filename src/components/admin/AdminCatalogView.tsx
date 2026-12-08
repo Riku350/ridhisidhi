@@ -132,6 +132,9 @@ export function AdminCatalogView({
   const [editingOffer, setEditingOffer] = useState<Offer | null>(null);
   const [savingOffer, setSavingOffer] = useState(false);
 
+  // Inline two-step delete confirmation key (avoids blocked window.confirm in iframe)
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+
   const handleInitCatalog = async () => {
     setInitializing(true);
     try {
@@ -219,7 +222,7 @@ export function AdminCatalogView({
   };
 
   const handleDeleteService = async (svc: ServiceItem) => {
-    if (!window.confirm(`Delete service "${svc.name}"? Existing bookings will remain archived.`)) return;
+    setConfirmDeleteKey(null);
     try {
       await adminDeleteService(svc.id);
       await onRefreshSite();
@@ -255,7 +258,7 @@ export function AdminCatalogView({
   };
 
   const handleDeletePackage = async (pkg: ServicePackage) => {
-    if (!window.confirm(`Delete package "${pkg.name}"?`)) return;
+    setConfirmDeleteKey(null);
     try {
       await adminDeletePackage(pkg.id);
       await onRefreshSite();
@@ -286,7 +289,7 @@ export function AdminCatalogView({
   };
 
   const handleDeleteOffer = async (offer: Offer) => {
-    if (!window.confirm(`Delete offer "${offer.code}"?`)) return;
+    setConfirmDeleteKey(null);
     try {
       await adminDeleteOffer(offer.id);
       await onRefreshSite();
@@ -355,14 +358,33 @@ export function AdminCatalogView({
                     <Edit3 className="w-3.5 h-3.5" />
                     Edit
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteOffer(offer)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete
-                  </button>
+                  {confirmDeleteKey === `offer:${offer.id}` ? (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteOffer(offer)}
+                        className="px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 rounded-lg hover:bg-red-700 cursor-pointer"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteKey(null)}
+                        className="px-2 py-1.5 text-xs text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteKey(`offer:${offer.id}`)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete
+                    </button>
+                  )}
                 </div>
               </div>
             ))
@@ -623,16 +645,34 @@ export function AdminCatalogView({
                         >
                           Edit
                         </button>
-                        {hasDbServices && (
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteService(svc)}
-                            className="p-1.5 text-red-600 border border-red-200 rounded-md hover:bg-red-50 cursor-pointer"
-                            aria-label={`Delete ${svc.name}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        {hasDbServices &&
+                          (confirmDeleteKey === `service:${svc.id}` ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteService(svc)}
+                                className="px-2 py-1.5 text-xs font-semibold text-white bg-red-600 rounded-md hover:bg-red-700 cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(null)}
+                                className="px-2 py-1.5 text-xs text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKey(`service:${svc.id}`)}
+                              className="p-1.5 text-red-600 border border-red-200 rounded-md hover:bg-red-50 cursor-pointer"
+                              aria-label={`Delete ${svc.name}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ))}
                       </div>
                     </td>
                   </tr>
@@ -1056,13 +1096,33 @@ export function AdminCatalogView({
                       >
                         Edit
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeletePackage(pkg)}
-                        className="p-1.5 text-red-600 border border-red-200 rounded-md cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {confirmDeleteKey === `pkg:${pkg.id}` ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeletePackage(pkg)}
+                            className="px-2 py-1.5 text-xs font-semibold text-white bg-red-600 rounded-md hover:bg-red-700 cursor-pointer"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteKey(null)}
+                            className="px-2 py-1.5 text-xs text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteKey(`pkg:${pkg.id}`)}
+                          className="p-1.5 text-red-600 border border-red-200 rounded-md cursor-pointer"
+                          aria-label={`Delete ${pkg.name}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}

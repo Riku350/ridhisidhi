@@ -97,11 +97,23 @@ async function startServer() {
   const bookingRateLimit = createRateLimiter(15 * 60 * 1000, 25);
   const lookupRateLimit = createRateLimiter(15 * 60 * 1000, 30);
 
+  // Server-side idempotency cache (10-min TTL) so repeated clicks/retries never spawn duplicate Booking IDs
+  const idempotencyCache = new Map<string, { bookingId: string; expiresAt: number }>();
+  const idempotencyCleanup = setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of idempotencyCache.entries()) {
+      if (entry.expiresAt <= now) {
+        idempotencyCache.delete(key);
+      }
+    }
+  }, 5 * 60 * 1000);
+  idempotencyCleanup.unref();
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'riddhi-siddhi-yatra-club' });
   });
 
-  // Server-side booking preparation: validates inputs, computes pricing, issues secure Booking ID & UPI QR
+  // Server-side booking preparation: validates inputs, computes pricing, issues idempotent Booking ID & UPI QR
   app.post('/api/bookings/prepare', bookingRateLimit, async (req, res) => {
     try {
       const body = req.body;
@@ -128,6 +140,10 @@ async function startServer() {
           ? body.advancePaymentPercent
           : 30;
       const allowPartial = Boolean(body.allowPartialPayment);
+      const idempotencyKey =
+        isSafeString(body.idempotencyKey, 80) && /^[a-zA-Z0-9_\-]{8,80}$/.test(body.idempotencyKey)
+          ? body.idempotencyKey
+          : '';
 
       if (customerName.length < 2) {
         res.status(400).json({ error: 'Please enter a valid full name.' });
@@ -185,10 +201,26 @@ async function startServer() {
         payableNowAmount = Math.max(1, Math.round((totalAmount * advancePercent) / 100));
       }
 
-      const bookingId =
-        isSafeString(body.existingBookingId, 32) && /^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$/.test(body.existingBookingId)
-          ? body.existingBookingId
-          : generateBookingId();
+      let bookingId: string;
+      const cached = idempotencyKey ? idempotencyCache.get(idempotencyKey) : undefined;
+      if (cached && cached.expiresAt > Date.now()) {
+        bookingId = cached.bookingId;
+      } else if (
+        isSafeString(body.existingBookingId, 32) &&
+        /^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$/.test(body.existingBookingId)
+      ) {
+        bookingId = body.existingBookingId;
+      } else {
+        bookingId = generateBookingId();
+      }
+
+      if (idempotencyKey) {
+        idempotencyCache.set(idempotencyKey, {
+          bookingId,
+          expiresAt: Date.now() + 10 * 60 * 1000,
+        });
+      }
+
       const lookupKey = computeLookupKey(bookingId, mobile);
 
       const upiId = isSafeString(body.upiId, 120) ? body.upiId.trim() : '';
@@ -209,9 +241,9 @@ async function startServer() {
         });
         upiUri = `upi://pay?${params.toString()}`;
         qrDataUrl = await QRCode.toDataURL(upiUri, {
-          width: 300,
+          width: 320,
           margin: 2,
-          color: { dark: '#0F172A', light: '#FFFFFF' },
+          color: { dark: '#0B2545', light: '#FFFFFF' },
         });
       }
 
