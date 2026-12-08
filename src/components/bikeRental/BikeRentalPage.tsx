@@ -12,7 +12,9 @@ import {
   Loader2,
   MapPin,
   MessageCircle,
+  Phone,
   Printer,
+  RefreshCw,
   Search,
   ShieldCheck,
   X,
@@ -35,7 +37,7 @@ import {
   VEHICLE_CATEGORY_LABELS,
 } from '../../lib/bikeRentalService';
 import { generateBikeRentalPdf } from '../../lib/bikeRentalPdf';
-import { formatINR, todayIsoDate } from '../../lib/utils';
+import { buildTelLink, buildWhatsAppLink, formatINR, todayIsoDate } from '../../lib/utils';
 import { SafeImage } from '../SafeImage';
 import { BikeRentalBookingPage } from './BikeRentalBookingPage';
 import { WhatsAppAppSelectorModal } from './WhatsAppAppSelectorModal';
@@ -45,6 +47,8 @@ interface BikeRentalPageProps {
   dateLocks: RentalDateLock[];
   offers: Offer[];
   settings: WebsiteSettings;
+  loading?: boolean;
+  loadError?: string;
   onRefreshRentals: () => Promise<void>;
 }
 
@@ -62,9 +66,12 @@ export function BikeRentalPage({
   dateLocks,
   offers,
   settings,
+  loading = false,
+  loadError = '',
   onRefreshRentals,
 }: BikeRentalPageProps) {
   const [selectedCategory, setSelectedCategory] = useState<'all' | VehicleCategory>('all');
+  const [refreshingFleet, setRefreshingFleet] = useState(false);
   const today = todayIsoDate();
   const [filterStartDate, setFilterStartDate] = useState('');
   const [filterReturnDate, setFilterReturnDate] = useState('');
@@ -270,7 +277,81 @@ export function BikeRentalPage({
           </div>
         </div>
 
-        {filteredVehicles.length === 0 ? (
+        {loading && activeVehicles.length === 0 ? (
+          <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center space-y-3">
+            <Loader2 className="w-8 h-8 text-[#0B2545] animate-spin mx-auto" />
+            <p className="font-display font-bold text-base text-[#0B2545]">
+              Checking live bike &amp; scooty availability...
+            </p>
+          </div>
+        ) : loadError && activeVehicles.length === 0 ? (
+          <div className="bg-white rounded-3xl border border-amber-200 p-8 sm:p-10 text-center space-y-4 max-w-2xl mx-auto">
+            <p className="font-display font-bold text-lg text-[#0B2545]">{loadError}</p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              <button
+                type="button"
+                disabled={refreshingFleet}
+                onClick={async () => {
+                  setRefreshingFleet(true);
+                  try {
+                    await onRefreshRentals();
+                  } finally {
+                    setRefreshingFleet(false);
+                  }
+                }}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0B2545] text-[#F5B700] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 ${refreshingFleet ? 'animate-spin' : ''}`} />
+                Retry Live Availability
+              </button>
+              <a
+                href={buildWhatsAppLink(
+                  settings.whatsappNumber,
+                  'Hello Riddhi Siddhi Yatra Club, I want information about bike and scooty rental availability in Rishikesh.'
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#25D366] text-white text-xs font-extrabold"
+              >
+                <MessageCircle className="w-4 h-4" />
+                WhatsApp: {settings.whatsappNumber}
+              </a>
+            </div>
+          </div>
+        ) : activeVehicles.length === 0 ? (
+          <div className="bg-white rounded-3xl border border-slate-200 p-8 sm:p-12 text-center space-y-4 max-w-2xl mx-auto shadow-2xs">
+            <div className="w-14 h-14 rounded-2xl bg-[#EFF6FF] text-[#0B2545] flex items-center justify-center mx-auto">
+              <Bike className="w-7 h-7 text-[#D99B16]" />
+            </div>
+            <p className="font-display font-bold text-xl text-[#0B2545]">
+              Currently no vehicles have been added. Please contact us.
+            </p>
+            <p className="text-sm text-slate-600 max-w-md mx-auto">
+              Our Laxman Jhula desk can assist you directly with available bikes and scooties in Rishikesh. Reach out on WhatsApp or call us anytime.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <a
+                href={buildWhatsAppLink(
+                  settings.whatsappNumber,
+                  'Hello Riddhi Siddhi Yatra Club, I want information about your bike and scooty rental availability in Rishikesh.'
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white text-sm font-bold transition"
+              >
+                <MessageCircle className="w-4 h-4" />
+                WhatsApp: {settings.whatsappNumber}
+              </a>
+              <a
+                href={buildTelLink(settings.callNumber)}
+                className="inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl bg-[#0B2545] hover:bg-[#134074] text-white text-sm font-bold transition"
+              >
+                <Phone className="w-4 h-4 text-[#F5B700]" />
+                Call: {settings.callNumber}
+              </a>
+            </div>
+          </div>
+        ) : filteredVehicles.length === 0 ? (
           <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center space-y-2">
             <p className="font-display font-bold text-lg text-[#0B2545]">
               No vehicles listed in this category yet
@@ -389,15 +470,23 @@ export function BikeRentalPage({
                     </button>
                     <button
                       type="button"
-                      disabled={vehicle.availabilityStatus !== 'available'}
+                      disabled={!isAvailable}
                       onClick={() => {
                         setBookingVehicle(vehicle);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
-                      className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#F5B700] hover:bg-[#ffca2c] disabled:opacity-50 text-[#0B2545] text-xs font-extrabold cursor-pointer transition"
+                      className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#F5B700] hover:bg-[#ffca2c] disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed text-[#0B2545] text-xs font-extrabold cursor-pointer transition"
                     >
-                      Book Now
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      {conflictCount > 0 ? (
+                        'Booked on Dates'
+                      ) : vehicle.availabilityStatus !== 'available' ? (
+                        vehicle.availabilityStatus === 'maintenance' ? 'In Service' : 'Unavailable'
+                      ) : (
+                        <>
+                          Book Now
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </>
+                      )}
                     </button>
                   </div>
                 </motion.article>

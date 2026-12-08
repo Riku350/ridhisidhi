@@ -29,6 +29,7 @@ import type {
   WebsiteSettings,
 } from '../types/models';
 import { submitCustomerBooking } from '../lib/firestoreService';
+import { prepareServiceBooking } from '../lib/bookingEngine';
 import { formatUserFriendlyError } from '../lib/firebase';
 import { buildWhatsAppLink, formatINR } from '../lib/utils';
 import { generateBrandPdf } from '../lib/pdfTemplates';
@@ -221,43 +222,28 @@ export function BungeeBookingModal({
     try {
       // For couple packages, send pricingUnit='per_group' with unitPrice = activity.price * participants
       // so the server charges the exact couple package rate (not multiplied by 2 guests!)
-      const res = await fetch('/api/bookings/prepare', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          idempotencyKey: idempotencyKeyRef.current,
-          customerName: customerName.trim(),
-          mobile: cleanMobile,
-          serviceId: 'bungee-jumping',
-          serviceName: 'Bungee Jumping & Adventure Combos',
-          packageName: activity.name,
-          bookingDate,
-          adults: isCouple ? livePricing.guestCount : participants,
-          children: 0,
-          rentalDays: 1,
-          unitPrice: isCouple ? activity.price * participants : activity.price,
-          pricingUnit: isCouple ? 'per_group' : 'per_person',
-          additionalCharges: 0,
-          offer: appliedOffer
-            ? {
-                discountType: appliedOffer.discountType,
-                discountValue: appliedOffer.discountValue,
-                minBookingAmount: appliedOffer.minBookingAmount,
-              }
-            : null,
-          paymentOption,
-          advancePaymentPercent: settings.advancePaymentPercent,
-          allowPartialPayment: settings.allowPartialPayment,
-          isTicketRequest: false,
-          upiId: settings.upiId,
-          upiDisplayName: settings.upiDisplayName || settings.businessName,
-        }),
+      const data = await prepareServiceBooking({
+        idempotencyKey: idempotencyKeyRef.current,
+        customerName: customerName.trim(),
+        mobile: cleanMobile,
+        serviceId: 'bungee-jumping',
+        serviceName: 'Bungee Jumping & Adventure Combos',
+        packageName: activity.name,
+        bookingDate,
+        adults: isCouple ? livePricing.guestCount : participants,
+        children: 0,
+        rentalDays: 1,
+        unitPrice: isCouple ? activity.price * participants : activity.price,
+        pricingUnit: isCouple ? 'per_group' : 'per_person',
+        additionalCharges: 0,
+        offer: appliedOffer,
+        paymentOption,
+        advancePaymentPercent: settings.advancePaymentPercent,
+        allowPartialPayment: settings.allowPartialPayment,
+        isTicketRequest: false,
+        upiId: settings.upiId,
+        upiDisplayName: settings.upiDisplayName || settings.businessName,
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not prepare booking summary. Please try again.');
-      }
 
       setPrepared(data as PreparedBooking);
       setStep(2);

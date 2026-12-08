@@ -9,6 +9,7 @@ import type {
   UploadedDocDraft,
   WebsiteSettings,
 } from '../types/models';
+import { validateFileHeaderWithFallback } from './bookingEngine';
 
 export const ALLOWED_UPLOAD_MIME_TYPES = [
   'image/jpeg',
@@ -96,22 +97,21 @@ export async function validateFileClientAndServer(
     throw new Error(`Unsupported file format. Please select a ${label}.`);
   }
 
-  const headerBase64 = await readFileHeaderBase64(file, 32);
-  const res = await fetch('/api/uploads/validate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      fileName: file.name.slice(0, 180),
-      mimeType: file.type,
-      sizeBytes: file.size,
-      purpose,
-      headerBase64,
-    }),
-  });
-  const data = (await res.json().catch(() => ({}))) as { valid?: boolean; error?: string };
-  if (!res.ok || !data.valid) {
-    throw new Error(data.error || 'File failed security validation. Please select a valid file.');
+  const slice = file.slice(0, 32);
+  const buffer = await slice.arrayBuffer();
+  const headerBytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < headerBytes.length; i += 1) {
+    binary += String.fromCharCode(headerBytes[i]);
   }
+  const headerBase64 = btoa(binary);
+
+  await validateFileHeaderWithFallback({
+    file,
+    headerBytes,
+    headerBase64,
+    purpose,
+  });
 }
 
 export function readVideoDurationSeconds(file: File): Promise<number> {

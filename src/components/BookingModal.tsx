@@ -23,6 +23,7 @@ import type {
   WebsiteSettings,
 } from '../types/models';
 import { formatUserFriendlyError } from '../lib/firebase';
+import { prepareServiceBooking } from '../lib/bookingEngine';
 import { submitCustomerBooking } from '../lib/firestoreService';
 import { generateBrandPdf } from '../lib/pdfTemplates';
 import {
@@ -372,36 +373,28 @@ export function BookingModal({
     setLoading(true);
     try {
       const cleanMobile = normalizeDigits(mobile);
-      const res = await fetch('/api/bookings/prepare', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          serviceId: service.id,
-          packageId: selectedPackage?.id || '',
-          customerName: customerName.trim(),
-          mobile: cleanMobile,
-          bookingDate,
-          adults: persons,
-          children: 0,
-          rentalDays: durationDays,
-          isCamping,
-          isScooty,
-          unitPrice,
-          pricingUnit,
-          additionalCharges: extraCharges,
-          paymentOption,
-          allowPartialPayment: settings.allowPartialPayment,
-          advancePaymentPercent: settings.advancePaymentPercent,
-          upiId: settings.upiId,
-          upiDisplayName: settings.upiDisplayName,
-          idempotencyKey,
-          offer: appliedOffer,
-        }),
+      const data = await prepareServiceBooking({
+        serviceId: service.id,
+        packageId: selectedPackage?.id || '',
+        customerName: customerName.trim(),
+        mobile: cleanMobile,
+        bookingDate,
+        adults: persons,
+        children: 0,
+        rentalDays: durationDays,
+        isCamping,
+        isScooty,
+        unitPrice,
+        pricingUnit,
+        additionalCharges: extraCharges,
+        paymentOption,
+        allowPartialPayment: settings.allowPartialPayment,
+        advancePaymentPercent: settings.advancePaymentPercent,
+        upiId: settings.upiId,
+        upiDisplayName: settings.upiDisplayName,
+        idempotencyKey,
+        offer: appliedOffer,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Unable to prepare booking.');
-      }
       setPrepared(data as PreparedBooking);
       setStep('payment');
     } catch (err) {

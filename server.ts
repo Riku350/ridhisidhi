@@ -92,7 +92,7 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   const bookingRateLimit = createRateLimiter(15 * 60 * 1000, 50);
   const lookupRateLimit = createRateLimiter(15 * 60 * 1000, 60);
@@ -537,8 +537,10 @@ async function startServer() {
         return;
       }
 
-      const startMs = Date.parse(`${startDate}T${startTime.length === 5 ? startTime : '09:00'}:00`);
-      const returnMs = Date.parse(`${returnDate}T${returnTime.length === 5 ? returnTime : '09:00'}:00`);
+      const normalizedStartTime = /^\d{2}:\d{2}$/.test(startTime) ? startTime : '09:00';
+      const normalizedReturnTime = /^\d{2}:\d{2}$/.test(returnTime) ? returnTime : '09:00';
+      const startMs = Date.parse(`${startDate}T${normalizedStartTime}:00Z`);
+      const returnMs = Date.parse(`${returnDate}T${normalizedReturnTime}:00Z`);
       if (Number.isNaN(startMs) || Number.isNaN(returnMs) || returnMs <= startMs) {
         res.status(400).json({ error: 'Return date & time must be after pickup date & time.' });
         return;
@@ -1044,6 +1046,40 @@ async function startServer() {
 
     const lookupKey = computeLookupKey(bookingId, mobile);
     res.json({ bookingId, lookupKey });
+  });
+
+  // Catch-all JSON 404 for unknown /api/* paths so API clients never receive HTML pages
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'Requested API endpoint was not found.' });
+  });
+
+  // Global JSON error handler for /api/* (e.g., malformed JSON or oversized body) — logs non-PII metadata only
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (!req.path.startsWith('/api/')) {
+      next(err);
+      return;
+    }
+    const errObj = err as { status?: number; statusCode?: number; type?: string; code?: string };
+    const status =
+      typeof errObj?.status === 'number'
+        ? errObj.status
+        : typeof errObj?.statusCode === 'number'
+          ? errObj.statusCode
+          : 500;
+    const safeType = typeof errObj?.type === 'string' ? errObj.type : typeof errObj?.code === 'string' ? errObj.code : 'internal_error';
+    console.error(`[API Error] ${req.method} ${req.path} -> ${status} (${safeType})`);
+
+    if (safeType === 'entity.too.large' || status === 413) {
+      res.status(413).json({ error: 'Request payload is too large. Please upload smaller files or fewer items.' });
+      return;
+    }
+    if (safeType === 'entity.parse.failed' || status === 400) {
+      res.status(400).json({ error: 'Invalid request format. Please refresh the page and try again.' });
+      return;
+    }
+    res.status(status >= 400 && status < 600 ? status : 500).json({
+      error: 'Unable to process your request right now. Please try again.',
+    });
   });
 
   // Mount Vite in dev or serve built assets in production

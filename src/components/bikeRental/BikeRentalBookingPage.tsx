@@ -115,14 +115,17 @@ export function BikeRentalBookingPage({
 
   // Vehicle Schedule
   const today = todayIsoDate();
-  const [startDate, setStartDate] = useState(initialStartDate || today);
-  const [startTime, setStartTime] = useState('09:00');
-  const [returnDate, setReturnDate] = useState(
-    initialReturnDate && initialReturnDate >= (initialStartDate || today)
+  const resolvedStartDate = initialStartDate || today;
+  const resolvedReturnDate =
+    initialReturnDate && initialReturnDate >= resolvedStartDate
       ? initialReturnDate
-      : addDaysIso(initialStartDate || today, 1)
+      : addDaysIso(resolvedStartDate, 1);
+  const [startDate, setStartDate] = useState(resolvedStartDate);
+  const [startTime, setStartTime] = useState('09:00');
+  const [returnDate, setReturnDate] = useState(resolvedReturnDate);
+  const [returnTime, setReturnTime] = useState(
+    resolvedReturnDate === resolvedStartDate ? '18:00' : '09:00'
   );
-  const [returnTime, setReturnTime] = useState('09:00');
   const [billingMode, setBillingMode] = useState<'daily' | 'hourly'>('daily');
   const [pickupLocation, setPickupLocation] = useState(
     vehicle.pickupLocation || DEFAULT_PICKUP_LOCATIONS[0]
@@ -176,10 +179,10 @@ export function BikeRentalBookingPage({
     return selectedDateSpan.filter((d) => set.has(d));
   }, [selectedDateSpan, vehicleLockedDates]);
 
-  // Automatic Live Rental Price Calculator (mirrors server logic exactly)
+  // Automatic Live Rental Price Calculator (mirrors server logic exactly in UTC)
   const priceBreakdown = useMemo(() => {
-    const startMs = Date.parse(`${startDate}T${startTime}:00`);
-    const endMs = Date.parse(`${returnDate}T${returnTime}:00`);
+    const startMs = Date.parse(`${startDate}T${startTime}:00Z`);
+    const endMs = Date.parse(`${returnDate}T${returnTime}:00Z`);
     const validSpan = !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs;
     const durationHours = validSpan ? Math.max(1, Math.ceil((endMs - startMs) / (1000 * 60 * 60))) : 24;
     const durationDays = Math.max(1, Math.ceil(durationHours / 24));
@@ -1066,8 +1069,14 @@ export function BikeRentalBookingPage({
                   min={today}
                   value={startDate}
                   onChange={(e) => {
-                    setStartDate(e.target.value);
-                    if (returnDate < e.target.value) setReturnDate(e.target.value);
+                    const nextStart = e.target.value;
+                    setStartDate(nextStart);
+                    if (returnDate < nextStart) {
+                      setReturnDate(nextStart);
+                      if (returnTime <= startTime) setReturnTime('18:00');
+                    } else if (returnDate === nextStart && returnTime <= startTime) {
+                      setReturnTime('18:00');
+                    }
                   }}
                   className="w-full min-h-[44px] px-3.5 py-2.5 text-sm font-mono-tabular border border-slate-300 rounded-xl"
                 />
@@ -1095,7 +1104,13 @@ export function BikeRentalBookingPage({
                   required
                   min={startDate || today}
                   value={returnDate}
-                  onChange={(e) => setReturnDate(e.target.value)}
+                  onChange={(e) => {
+                    const nextReturn = e.target.value;
+                    setReturnDate(nextReturn);
+                    if (nextReturn === startDate && returnTime <= startTime) {
+                      setReturnTime('18:00');
+                    }
+                  }}
                   className="w-full min-h-[44px] px-3.5 py-2.5 text-sm font-mono-tabular border border-slate-300 rounded-xl"
                 />
               </div>

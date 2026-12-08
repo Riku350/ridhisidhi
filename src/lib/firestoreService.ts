@@ -27,6 +27,7 @@ import {
   DEFAULT_SERVICES_STRUCTURE,
   DEFAULT_SETTINGS,
 } from './defaults';
+import { computeLookupHashWithFallback } from './bookingEngine';
 import type {
   BookingLookupRecord,
   BookingRecord,
@@ -459,15 +460,13 @@ export async function lookupCustomerBooking(
   bookingId: string,
   mobile: string
 ): Promise<BookingLookupRecord | null> {
-  const res = await fetch('/api/lookup/hash', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ bookingId, mobile }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'Unable to verify booking lookup details.');
-  }
+  const data = await computeLookupHashWithFallback(
+    '/api/lookup/hash',
+    bookingId,
+    mobile,
+    /^(RSSC|RSBR|RSRM)-[0-9]{4}-[A-Z0-9]{5,10}$/,
+    'Invalid Booking ID format. Example: RSSC-2026-AB12CD, RSBR-2026-AB12CD, or RSRM-2026-AB12CD'
+  );
 
   try {
     const snap = await getDoc(doc(db, 'booking_lookups', data.lookupKey));

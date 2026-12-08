@@ -39,6 +39,10 @@ import type {
   VehicleCategory,
 } from '../types/models';
 import { dataUrlToBlob, formatINR, normalizeDigits } from './utils';
+import {
+  computeLookupHashWithFallback,
+  prepareBikeRentalWithFallback,
+} from './bookingEngine';
 
 export const RENTAL_STATUS_STEPS: RentalBookingStatus[] = [
   'Booking Request Submitted',
@@ -70,6 +74,7 @@ export interface PublicBikeRentalData {
   vehicles: RentalVehicle[];
   dateLocks: RentalDateLock[];
   hasDbVehicles: boolean;
+  loadError?: string;
 }
 
 export async function fetchPublicBikeRentalData(): Promise<PublicBikeRentalData> {
@@ -89,18 +94,111 @@ export async function fetchPublicBikeRentalData(): Promise<PublicBikeRentalData>
     }));
 
     return {
-      vehicles: dbVehicles.length > 0 ? dbVehicles : DEFAULT_RENTAL_VEHICLES_TEMPLATES,
+      vehicles: dbVehicles,
       dateLocks,
       hasDbVehicles: dbVehicles.length > 0,
     };
   } catch (err) {
-    console.error('Failed to load bike rental data from Firestore:', err);
+    console.error('[BikeRental] Failed to load live vehicles from Firestore:', err instanceof Error ? err.message : 'unknown');
     return {
-      vehicles: DEFAULT_RENTAL_VEHICLES_TEMPLATES,
+      vehicles: [],
       dateLocks: [],
       hasDbVehicles: false,
+      loadError: 'Unable to load live vehicle availability right now. Please tap Retry or contact us.',
     };
   }
+}
+
+export interface LiveVehicleAvailabilityResult {
+  available: boolean;
+  reason?: string;
+  lockedDates: string[];
+  conflictingDates: string[];
+}
+
+/**
+ * Checks real-time vehicle status and date locks directly in Firebase Firestore
+ * right before preparing or finalizing a bike rental booking.
+ */
+export async function checkLiveVehicleAvailabilityFromFirestore(
+  vehicleId: string,
+  startDate: string,
+  returnDate: string
+): Promise<LiveVehicleAvailabilityResult> {
+  const requestedDates = enumerateRentalDateRange(startDate, returnDate);
+  if (requestedDates.length === 0) {
+    return {
+      available: false,
+      reason: 'Please select valid pickup and return dates.',
+      lockedDates: [],
+      conflictingDates: [],
+    };
+  }
+
+  let vehicleSnap;
+  let locksSnap;
+  try {
+    [vehicleSnap, locksSnap] = await Promise.all([
+      getDoc(doc(db, 'rental_vehicles', vehicleId)),
+      getDocs(query(collection(db, 'rental_date_locks'), where('vehicleId', '==', vehicleId), limit(300))),
+    ]);
+  } catch {
+    throw new Error(
+      'Unable to verify live vehicle availability with the database right now. Please check your internet connection and try again.'
+    );
+  }
+
+  if (!vehicleSnap.exists()) {
+    return {
+      available: false,
+      reason: 'This vehicle is no longer available in our fleet. Please select another vehicle or contact us.',
+      lockedDates: [],
+      conflictingDates: [],
+    };
+  }
+
+  const liveVehicle = vehicleSnap.data() as Partial<RentalVehicle>;
+  if (liveVehicle.active === false) {
+    return {
+      available: false,
+      reason: 'This vehicle is currently inactive. Please select another available vehicle.',
+      lockedDates: [],
+      conflictingDates: [],
+    };
+  }
+  if (liveVehicle.availabilityStatus !== 'available') {
+    const statusReason =
+      liveVehicle.availabilityStatus === 'maintenance'
+        ? 'This vehicle is currently under maintenance. Please choose another available vehicle.'
+        : 'This vehicle is currently marked unavailable. Please choose another available vehicle or contact us.';
+    return {
+      available: false,
+      reason: statusReason,
+      lockedDates: [],
+      conflictingDates: [],
+    };
+  }
+
+  const lockedDates = locksSnap.docs
+    .map((d) => String((d.data() as Partial<RentalDateLock>).date || ''))
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+  const lockedSet = new Set(lockedDates);
+  const conflictingDates = requestedDates.filter((d) => lockedSet.has(d));
+
+  if (conflictingDates.length > 0) {
+    return {
+      available: false,
+      reason: `This vehicle is already booked or blocked on ${conflictingDates.map(formatDateReadable).join(', ')}. Please pick different dates or another available vehicle.`,
+      lockedDates,
+      conflictingDates,
+    };
+  }
+
+  return {
+    available: true,
+    lockedDates,
+    conflictingDates: [],
+  };
 }
 
 export function enumerateRentalDateRange(startDate: string, returnDate: string): string[] {
@@ -256,16 +354,29 @@ export interface PrepareRentalResponse {
 export async function prepareBikeRentalBooking(
   payload: PrepareRentalRequest
 ): Promise<PrepareRentalResponse> {
-  const response = await fetch('/api/bike-rental/prepare', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(data.error || 'Could not validate bike rental availability right now.');
+  // 1. Live Firestore check of vehicle status + locked dates (never rely on stale client cache)
+  const liveAvailability = await checkLiveVehicleAvailabilityFromFirestore(
+    payload.vehicleId,
+    payload.startDate,
+    payload.returnDate
+  );
+  if (!liveAvailability.available) {
+    throw new Error(
+      liveAvailability.reason ||
+        'Selected vehicle is not available for these dates. Please choose different dates or another vehicle.'
+    );
   }
-  return data as PrepareRentalResponse;
+
+  // Merge fresh Firestore locks with any passed dates so both server & local checks have 100% live data
+  const mergedUnavailableDates = Array.from(
+    new Set([...(payload.unavailableDates || []), ...liveAvailability.lockedDates])
+  );
+
+  // 2. Prepare booking ID, pricing, lookup hash, and UPI QR via Express API with resilient local parity engine
+  return prepareBikeRentalWithFallback({
+    ...payload,
+    unavailableDates: mergedUnavailableDates,
+  });
 }
 
 export interface SubmitBikeRentalInput {
@@ -301,6 +412,19 @@ export async function submitBikeRentalBooking(
   const { prepared, vehicle } = input;
   const bookingId = prepared.bookingId;
   const nowIso = new Date().toISOString();
+
+  // Re-verify live vehicle availability & overlapping locks in Firestore immediately before committing
+  const liveCheck = await checkLiveVehicleAvailabilityFromFirestore(
+    vehicle.id,
+    input.startDate,
+    input.returnDate
+  );
+  if (!liveCheck.available) {
+    throw new Error(
+      liveCheck.reason ||
+        'This vehicle is no longer available for your selected dates. Please pick different dates or another vehicle.'
+    );
+  }
 
   // Attempt private Firebase Storage upload for each customer document (strictly private path, never public URL)
   const uploadedDocs: RentalUploadedDocDraft[] = [];
@@ -499,15 +623,13 @@ export async function lookupBikeRentalBooking(
   bookingId: string,
   mobile: string
 ): Promise<RentalBookingLookupRecord | null> {
-  const res = await fetch('/api/bike-rental/lookup-hash', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ bookingId, mobile }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Invalid Bike Rental Booking ID or Mobile Number.');
-  }
+  const data = await computeLookupHashWithFallback(
+    '/api/bike-rental/lookup-hash',
+    bookingId,
+    mobile,
+    /^RSBR-[0-9]{4}-[A-Z0-9]{5,10}$/,
+    'Invalid Bike Rental Booking ID format. Example: RSBR-2026-AB12CD'
+  );
   try {
     const snap = await getDoc(doc(db, 'rental_booking_lookups', data.lookupKey));
     if (!snap.exists()) return null;

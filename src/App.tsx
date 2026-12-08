@@ -28,7 +28,6 @@ import {
   ASSET_IMAGES,
   DEFAULT_BANNERS,
   DEFAULT_GALLERY_ITEMS,
-  DEFAULT_RENTAL_VEHICLES_TEMPLATES,
   DEFAULT_ROOMS_TEMPLATES,
   DEFAULT_SERVICES_STRUCTURE,
   DEFAULT_SETTINGS,
@@ -155,10 +154,10 @@ export default function App() {
   const [offers, setOffers] = useState<Offer[]>([]);
   const [gallery, setGallery] = useState<GalleryPhoto[]>(DEFAULT_GALLERY_ITEMS);
   const [hasDbServices, setHasDbServices] = useState(false);
-  const [rentalVehicles, setRentalVehicles] = useState<RentalVehicle[]>(
-    DEFAULT_RENTAL_VEHICLES_TEMPLATES
-  );
+  const [rentalVehicles, setRentalVehicles] = useState<RentalVehicle[]>([]);
   const [rentalDateLocks, setRentalDateLocks] = useState<RentalDateLock[]>([]);
+  const [loadingRentals, setLoadingRentals] = useState(true);
+  const [bikeRentalLoadError, setBikeRentalLoadError] = useState('');
   const [rooms, setRooms] = useState<RoomItem[]>(DEFAULT_ROOMS_TEMPLATES);
   const [roomAllocations, setRoomAllocations] = useState<RoomDateAllocation[]>([]);
   const [selectedRoomFromHome, setSelectedRoomFromHome] = useState<string | null>(null);
@@ -181,12 +180,17 @@ export default function App() {
   });
 
   const refreshRentalData = useCallback(async () => {
+    setLoadingRentals(true);
     try {
       const rentalData = await fetchPublicBikeRentalData();
       setRentalVehicles(rentalData.vehicles);
       setRentalDateLocks(rentalData.dateLocks);
+      setBikeRentalLoadError(rentalData.loadError || '');
     } catch (err) {
       console.error('Failed to load bike rental data:', err);
+      setBikeRentalLoadError('Unable to load live vehicle availability right now. Please tap Retry or contact us.');
+    } finally {
+      setLoadingRentals(false);
     }
   }, []);
 
@@ -228,6 +232,7 @@ export default function App() {
       setHasDbServices(data.hasDbServices);
       setRentalVehicles(rentalData.vehicles);
       setRentalDateLocks(rentalData.dateLocks);
+      setBikeRentalLoadError(rentalData.loadError || '');
       setRooms(roomData.rooms);
       setRoomAllocations(roomData.allocations);
       setBungeeActivities(bungeeData.activities);
@@ -236,6 +241,7 @@ export default function App() {
       console.error('Failed to load live site data from Firestore:', err);
     } finally {
       setLoadingSite(false);
+      setLoadingRentals(false);
     }
   }, []);
 
@@ -418,7 +424,10 @@ export default function App() {
                       },
                       {
                         label: 'Bike & Scooty',
-                        sub: `${rentalVehicles.filter((v) => v.active).length} self-drive rides`,
+                        sub:
+                          rentalVehicles.filter((v) => v.active).length > 0
+                            ? `${rentalVehicles.filter((v) => v.active).length} self-drive rides`
+                            : 'Live fleet & inquiry',
                         route: 'bike-rental' as ActiveRoute,
                         icon: Bike,
                       },
@@ -1125,6 +1134,8 @@ export default function App() {
             dateLocks={rentalDateLocks}
             offers={offers}
             settings={settings}
+            loading={loadingRentals}
+            loadError={bikeRentalLoadError}
             onRefreshRentals={refreshRentalData}
           />
         )}

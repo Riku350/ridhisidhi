@@ -8,11 +8,16 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { DEFAULT_ROOMS_TEMPLATES, DEFAULT_ROOM_RULES } from './defaults';
 import { formatINR, normalizeDigits } from './utils';
+import {
+  computeLookupHashWithFallback,
+  prepareRoomBookingWithFallback,
+} from './bookingEngine';
 import type {
   Offer,
   PaymentStatus,
@@ -354,16 +359,31 @@ export interface PreparedRoomBookingResult {
 export async function prepareRoomBooking(
   payload: PrepareRoomBookingPayload,
 ): Promise<PreparedRoomBookingResult> {
-  const res = await fetch('/api/rooms/prepare', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'Unable to prepare room booking. Please verify dates and guest count.');
+  // Fetch fresh live allocations for this room directly from Firestore before preparing
+  let mergedAllocations = payload.occupiedAllocations || [];
+  try {
+    const liveAllocSnap = await getDocs(
+      query(collection(db, 'room_date_allocations'), where('roomId', '==', payload.roomId))
+    );
+    const liveAllocs = liveAllocSnap.docs.map((d) => {
+      const data = d.data() as Partial<RoomDateAllocation>;
+      return {
+        date: String(data.date || ''),
+        unitNumber: Number(data.unitNumber) || 0,
+        source: (data.source === 'admin_block' ? 'admin_block' : 'booking') as 'booking' | 'admin_block',
+      };
+    });
+    if (liveAllocs.length > 0) {
+      mergedAllocations = liveAllocs;
+    }
+  } catch {
+    // Fall back to caller's allocations if live read momentarily fails
   }
-  return data as PreparedRoomBookingResult;
+
+  return prepareRoomBookingWithFallback({
+    ...payload,
+    occupiedAllocations: mergedAllocations,
+  });
 }
 
 export interface SubmitRoomBookingInput {
@@ -520,15 +540,13 @@ export async function lookupRoomBooking(
   bookingIdInput: string,
   mobileInput: string,
 ): Promise<RoomBookingLookupRecord | null> {
-  const res = await fetch('/api/rooms/lookup-hash', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ bookingId: bookingIdInput, mobile: mobileInput }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'Please check your Room Booking ID and mobile number.');
-  }
+  const data = await computeLookupHashWithFallback(
+    '/api/rooms/lookup-hash',
+    bookingIdInput,
+    mobileInput,
+    /^RSRM-[0-9]{4}-[A-Z0-9]{5,10}$/,
+    'Invalid Room Booking ID format. Example: RSRM-2026-AB12CD'
+  );
 
   const snap = await getDoc(doc(db, 'room_booking_lookups', data.lookupKey));
   if (!snap.exists()) return null;
