@@ -1,0 +1,463 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator registry record",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "name", "role", "createdAt"]
+    },
+    "WebsiteSettings": {
+      "title": "WebsiteSettings",
+      "description": "Admin-managed public website configuration, contact details, payment UPI settings, and policies",
+      "type": "object",
+      "properties": {
+        "businessName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 180 },
+        "heroTitle": { "type": "string", "minLength": 5, "maxLength": 180 },
+        "heroSubtitle": { "type": "string", "maxLength": 320 },
+        "heroImageUrl": { "type": "string", "maxLength": 2000 },
+        "bannerText": { "type": "string", "maxLength": 240 },
+        "logoUrl": { "type": "string", "maxLength": 2000 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "whatsappNumber": { "type": "string", "pattern": "^[0-9]{10,15}$", "maxLength": 15 },
+        "callNumber": { "type": "string", "pattern": "^[0-9]{10,15}$", "maxLength": 15 },
+        "address": { "type": "string", "maxLength": 300 },
+        "aboutText": { "type": "string", "maxLength": 3000 },
+        "upiId": { "type": "string", "maxLength": 120 },
+        "upiDisplayName": { "type": "string", "maxLength": 120 },
+        "customQrImageUrl": { "type": "string", "maxLength": 2000 },
+        "paymentInstructions": { "type": "string", "maxLength": 1500 },
+        "advancePaymentPercent": { "type": "number" },
+        "allowPartialPayment": { "type": "boolean" },
+        "refundPolicy": { "type": "string", "maxLength": 4000 },
+        "privacyPolicy": { "type": "string", "maxLength": 4000 },
+        "termsPolicy": { "type": "string", "maxLength": 4000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessName",
+        "tagline",
+        "heroTitle",
+        "heroSubtitle",
+        "email",
+        "whatsappNumber",
+        "callNumber",
+        "address",
+        "upiDisplayName",
+        "advancePaymentPercent",
+        "allowPartialPayment",
+        "updatedAt"
+      ]
+    },
+    "ServiceItem": {
+      "title": "ServiceItem",
+      "description": "Travel, adventure, spiritual, or transportation service managed by admins",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "pattern": "^[a-z0-9\\-]+$", "maxLength": 80 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["adventure", "spiritual", "transport"] },
+        "formType": { "type": "string", "enum": ["standard", "scooty", "chardham", "ticket", "guide"] },
+        "shortDescription": { "type": "string", "maxLength": 280 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "images": { "type": "array" },
+        "pricingUnit": { "type": "string", "enum": ["per_person", "per_day", "per_package", "per_hour", "service_charge"] },
+        "basePrice": { "type": "number" },
+        "priceConfigured": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "availableDates": { "type": "array" },
+        "timeSlots": { "type": "array" },
+        "maxDailyBookings": { "type": "number" },
+        "instructions": { "type": "string", "maxLength": 2000 },
+        "safetyRequirements": { "type": "string", "maxLength": 2000 },
+        "minAge": { "type": "number" },
+        "requiresIdProof": { "type": "boolean" },
+        "idRequirementReason": { "type": "string", "maxLength": 600 },
+        "requiresDrivingLicence": { "type": "boolean" },
+        "requiresParticipantPhoto": { "type": "boolean" },
+        "itinerary": { "type": "string", "maxLength": 4000 },
+        "inclusions": { "type": "array" },
+        "exclusions": { "type": "array" },
+        "duration": { "type": "string", "maxLength": 100 },
+        "sortOrder": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "slug",
+        "name",
+        "category",
+        "formType",
+        "shortDescription",
+        "description",
+        "pricingUnit",
+        "basePrice",
+        "priceConfigured",
+        "active",
+        "maxDailyBookings",
+        "minAge",
+        "requiresIdProof",
+        "requiresDrivingLicence",
+        "requiresParticipantPhoto",
+        "sortOrder",
+        "updatedAt"
+      ]
+    },
+    "ServicePackage": {
+      "title": "ServicePackage",
+      "description": "Pricing and package tier belonging to a service",
+      "type": "object",
+      "properties": {
+        "serviceId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "price": { "type": "number" },
+        "additionalCharges": { "type": "number" },
+        "pricingUnit": { "type": "string", "enum": ["per_person", "per_day", "per_package", "per_hour", "service_charge"] },
+        "duration": { "type": "string", "maxLength": 100 },
+        "inclusions": { "type": "array" },
+        "exclusions": { "type": "array" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "serviceId",
+        "name",
+        "description",
+        "price",
+        "additionalCharges",
+        "pricingUnit",
+        "active",
+        "updatedAt"
+      ]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Private customer booking record accessible only to authorized admins",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "pattern": "^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$", "maxLength": 32 },
+        "lookupKey": { "type": "string", "pattern": "^[a-f0-9]{64}$", "maxLength": 64 },
+        "serviceId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "serviceName": { "type": "string", "maxLength": 120 },
+        "serviceCategory": { "type": "string", "enum": ["adventure", "spiritual", "transport"] },
+        "formType": { "type": "string", "enum": ["standard", "scooty", "chardham", "ticket", "guide"] },
+        "packageId": { "type": "string", "maxLength": 128 },
+        "packageName": { "type": "string", "maxLength": 120 },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10,15}$", "maxLength": 15 },
+        "whatsapp": { "type": "string", "maxLength": 15 },
+        "email": { "type": "string", "maxLength": 160 },
+        "adults": { "type": "number" },
+        "children": { "type": "number" },
+        "bookingDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },
+        "endDate": { "type": "string", "maxLength": 10 },
+        "rentalDays": { "type": "number" },
+        "preferredTime": { "type": "string", "maxLength": 60 },
+        "pickupLocation": { "type": "string", "maxLength": 200 },
+        "scootyModel": { "type": "string", "maxLength": 100 },
+        "emergencyContact": { "type": "string", "maxLength": 120 },
+        "travelFrom": { "type": "string", "maxLength": 120 },
+        "travelTo": { "type": "string", "maxLength": 120 },
+        "travelClass": { "type": "string", "maxLength": 80 },
+        "specialRequirements": { "type": "string", "maxLength": 1000 },
+        "additionalNotes": { "type": "string", "maxLength": 1000 },
+        "offerCode": { "type": "string", "maxLength": 40 },
+        "subtotal": { "type": "number" },
+        "additionalCharges": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "payableNowAmount": { "type": "number" },
+        "paymentOption": { "type": "string", "enum": ["full", "advance", "inquiry"] },
+        "paymentStatus": { "type": "string", "enum": ["Payment Verification Pending", "Payment Verified", "Payment Rejected"] },
+        "bookingStatus": {
+          "type": "string",
+          "enum": [
+            "Booking Submitted",
+            "Payment Verification Pending",
+            "Payment Verified",
+            "Booking Confirmed",
+            "Service Scheduled",
+            "Service Completed",
+            "Booking Rejected",
+            "Booking Cancelled"
+          ]
+        },
+        "privacyConsent": { "type": "boolean" },
+        "isTicketRequest": { "type": "boolean" },
+        "adminNotes": { "type": "string", "maxLength": 2000 },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "participantCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "bookingId",
+        "lookupKey",
+        "serviceId",
+        "serviceName",
+        "serviceCategory",
+        "formType",
+        "customerName",
+        "mobile",
+        "adults",
+        "children",
+        "bookingDate",
+        "subtotal",
+        "additionalCharges",
+        "discountAmount",
+        "totalAmount",
+        "payableNowAmount",
+        "paymentOption",
+        "paymentStatus",
+        "bookingStatus",
+        "privacyConsent",
+        "isTicketRequest",
+        "participantCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Participant": {
+      "title": "Participant",
+      "description": "Individual traveller details linked to a booking (admin-read only)",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "pattern": "^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$", "maxLength": 32 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "age": { "type": "number" },
+        "gender": { "type": "string", "maxLength": 30 },
+        "mobile": { "type": "string", "maxLength": 15 },
+        "idType": { "type": "string", "maxLength": 60 },
+        "idNumber": { "type": "string", "maxLength": 60 },
+        "idFrontDocId": { "type": "string", "maxLength": 128 },
+        "idBackDocId": { "type": "string", "maxLength": 128 },
+        "photoDocId": { "type": "string", "maxLength": 128 },
+        "drivingLicenceDocId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookingId", "fullName", "age", "createdAt"]
+    },
+    "PrivateDocument": {
+      "title": "PrivateDocument",
+      "description": "Restricted customer identity proof, participant photo, or payment screenshot accessible strictly to verified admins",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "pattern": "^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$", "maxLength": 32 },
+        "category": { "type": "string", "enum": ["id_front", "id_back", "driving_licence", "participant_photo", "payment_screenshot"] },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "application/pdf"] },
+        "sizeBytes": { "type": "number" },
+        "storagePath": { "type": "string", "maxLength": 300 },
+        "dataUrl": { "type": "string", "maxLength": 700000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookingId", "category", "fileName", "mimeType", "sizeBytes", "createdAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Customer UPI payment submission awaiting manual admin verification",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "pattern": "^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$", "maxLength": 32 },
+        "amountExpected": { "type": "number" },
+        "amountClaimed": { "type": "number" },
+        "paymentOption": { "type": "string", "enum": ["full", "advance", "inquiry"] },
+        "upiIdUsed": { "type": "string", "maxLength": 120 },
+        "utrNumber": { "type": "string", "maxLength": 80 },
+        "screenshotDocId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Payment Verification Pending", "Payment Verified", "Payment Rejected"] },
+        "verifiedBy": { "type": "string", "maxLength": 160 },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "bookingId",
+        "amountExpected",
+        "amountClaimed",
+        "paymentOption",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BookingLookup": {
+      "title": "BookingLookup",
+      "description": "PII-minimized booking status view keyed by SHA-256(bookingId::mobile) for secure customer tracking",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "pattern": "^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$", "maxLength": 32 },
+        "customerDisplayName": { "type": "string", "maxLength": 120 },
+        "serviceName": { "type": "string", "maxLength": 120 },
+        "serviceCategory": { "type": "string", "enum": ["adventure", "spiritual", "transport"] },
+        "packageName": { "type": "string", "maxLength": 120 },
+        "bookingDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },
+        "endDate": { "type": "string", "maxLength": 10 },
+        "guestCount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "payableNowAmount": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["Payment Verification Pending", "Payment Verified", "Payment Rejected"] },
+        "bookingStatus": {
+          "type": "string",
+          "enum": [
+            "Booking Submitted",
+            "Payment Verification Pending",
+            "Payment Verified",
+            "Booking Confirmed",
+            "Service Scheduled",
+            "Service Completed",
+            "Booking Rejected",
+            "Booking Cancelled"
+          ]
+        },
+        "isTicketRequest": { "type": "boolean" },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "timeline": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "bookingId",
+        "customerDisplayName",
+        "serviceName",
+        "serviceCategory",
+        "bookingDate",
+        "guestCount",
+        "totalAmount",
+        "payableNowAmount",
+        "paymentStatus",
+        "bookingStatus",
+        "isTicketRequest",
+        "timeline",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Offer": {
+      "title": "Offer",
+      "description": "Promotional discount offer managed by admins",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "pattern": "^[A-Z0-9_\\-]{3,30}$", "maxLength": 30 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "discountType": { "type": "string", "enum": ["percentage", "flat"] },
+        "discountValue": { "type": "number" },
+        "minBookingAmount": { "type": "number" },
+        "applicableCategory": { "type": "string", "enum": ["all", "adventure", "spiritual", "transport"] },
+        "validUntil": { "type": "string", "maxLength": 10 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code",
+        "title",
+        "discountType",
+        "discountValue",
+        "minBookingAmount",
+        "applicableCategory",
+        "active",
+        "updatedAt"
+      ]
+    },
+    "GalleryPhoto": {
+      "title": "GalleryPhoto",
+      "description": "Public gallery image managed by admins",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["rafting", "bungee", "camping", "yatra", "ganga_aarti", "customer_experience"] },
+        "imageUrl": { "type": "string", "maxLength": 700000 },
+        "caption": { "type": "string", "maxLength": 300 },
+        "customerConsentConfirmed": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "imageUrl", "customerConsentConfirmed", "sortOrder", "createdAt"]
+    },
+    "BookingStatusLog": {
+      "title": "BookingStatusLog",
+      "description": "Immutable audit log for booking transitions and admin verification actions",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "pattern": "^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$", "maxLength": 32 },
+        "previousStatus": { "type": "string", "maxLength": 60 },
+        "newStatus": { "type": "string", "maxLength": 60 },
+        "actionType": { "type": "string", "maxLength": 60 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookingId", "newStatus", "actionType", "actorEmail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin records"
+    },
+    "/website_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WebsiteSettings" },
+      "description": "Website configuration, contact numbers, UPI payment configuration, and policies"
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/ServiceItem" },
+      "description": "All adventure, spiritual, and transport services"
+    },
+    "/packages/{packageId}": {
+      "schema": { "$ref": "#/entities/ServicePackage" },
+      "description": "Admin-defined pricing packages for each service"
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Private customer booking records (admin read only)"
+    },
+    "/bookings/{bookingId}/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/Participant" },
+      "description": "Participant details subcollection under each booking (admin read only)"
+    },
+    "/private_documents/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateDocument" },
+      "description": "Restricted customer identity documents and payment screenshots (admin read only)"
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Payment verification records (admin read only)"
+    },
+    "/booking_lookups/{lookupKey}": {
+      "schema": { "$ref": "#/entities/BookingLookup" },
+      "description": "SHA-256 keyed PII-minimized booking tracker documents (get only, no listing)"
+    },
+    "/offers/{offerId}": {
+      "schema": { "$ref": "#/entities/Offer" },
+      "description": "Active promotional offers"
+    },
+    "/gallery/{photoId}": {
+      "schema": { "$ref": "#/entities/GalleryPhoto" },
+      "description": "Rishikesh adventure and yatra photo gallery"
+    },
+    "/booking_status_logs/{logId}": {
+      "schema": { "$ref": "#/entities/BookingStatusLog" },
+      "description": "Audit logs for booking status and payment verification actions"
+    }
+  }
+}

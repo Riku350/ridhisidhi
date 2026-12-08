@@ -1,0 +1,8 @@
+{
+  "name": "Riddhi Siddhi Yatra Club",
+  "description": "Premium Himalayan travel, river rafting, bungee jumping, riverside camping, Chardham Yatra, and transport booking platform in Rishikesh, Uttarakhand.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

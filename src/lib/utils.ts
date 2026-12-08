@@ -1,0 +1,437 @@
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import type {
+  BookingLookupRecord,
+  BookingRecord,
+  DocumentCategory,
+  Offer,
+  PricingUnit,
+  UploadedDocDraft,
+  WebsiteSettings,
+} from '../types/models';
+
+export const ALLOWED_UPLOAD_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+] as const;
+
+export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5MB raw limit
+
+export function formatINR(amount: number): string {
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(Math.max(0, Math.round(amount)));
+}
+
+export function pricingUnitLabel(unit: PricingUnit): string {
+  switch (unit) {
+    case 'per_person':
+      return 'per person';
+    case 'per_day':
+      return 'per day';
+    case 'per_package':
+      return 'per package';
+    case 'per_hour':
+      return 'per hour';
+    case 'service_charge':
+      return 'service charge';
+    default:
+      return '';
+  }
+}
+
+export function calculateRentalDays(startDate: string, endDate: string): number {
+  if (!startDate || !endDate) return 1;
+  const start = new Date(`${startDate}T00:00:00`);
+  const end = new Date(`${endDate}T00:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 1;
+  const diff = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+  return Math.max(1, Math.min(90, diff + 1));
+}
+
+export function calculateBookingPrice(params: {
+  unitPrice: number;
+  additionalCharges: number;
+  pricingUnit: PricingUnit;
+  adults: number;
+  children: number;
+  rentalDays: number;
+  offer?: Offer | null;
+  advancePercent: number;
+  allowPartialPayment: boolean;
+  paymentOption: 'full' | 'advance' | 'inquiry';
+}) {
+  const totalGuests = Math.max(1, params.adults + params.children);
+  let subtotal = 0;
+
+  if (params.pricingUnit === 'per_person') {
+    subtotal = Math.round(params.unitPrice * totalGuests);
+  } else if (params.pricingUnit === 'per_day') {
+    subtotal = Math.round(params.unitPrice * Math.max(1, params.rentalDays) * Math.max(1, params.adults));
+  } else if (params.pricingUnit === 'per_hour') {
+    subtotal = Math.round(params.unitPrice * Math.max(1, params.rentalDays));
+  } else {
+    subtotal = Math.round(params.unitPrice);
+  }
+
+  const additionalCharges = Math.round(Math.max(0, params.additionalCharges));
+  let discountAmount = 0;
+  if (params.offer && params.offer.active) {
+    const gross = subtotal + additionalCharges;
+    if (gross >= params.offer.minBookingAmount) {
+      if (params.offer.discountType === 'percentage') {
+        discountAmount = Math.round((gross * Math.min(params.offer.discountValue, 90)) / 100);
+      } else {
+        discountAmount = Math.round(Math.min(params.offer.discountValue, gross));
+      }
+    }
+  }
+
+  const totalAmount = Math.max(0, subtotal + additionalCharges - discountAmount);
+  let payableNowAmount = totalAmount;
+  if (totalAmount === 0 || params.paymentOption === 'inquiry') {
+    payableNowAmount = 0;
+  } else if (
+    params.paymentOption === 'advance' &&
+    params.allowPartialPayment &&
+    params.advancePercent > 0 &&
+    params.advancePercent < 100
+  ) {
+    payableNowAmount = Math.max(1, Math.round((totalAmount * params.advancePercent) / 100));
+  }
+
+  return {
+    subtotal,
+    additionalCharges,
+    discountAmount,
+    totalAmount,
+    payableNowAmount,
+  };
+}
+
+export function buildWhatsAppLink(whatsappNumber: string, customMessage?: string): string {
+  const digits = whatsappNumber.replace(/\D/g, '');
+  const withCountry = digits.length === 10 ? `91${digits}` : digits;
+  const message =
+    customMessage ||
+    'Hello Riddhi Siddhi Yatra Club, I want information about your travel and adventure services.';
+  return `https://wa.me/${withCountry}?text=${encodeURIComponent(message)}`;
+}
+
+export function buildTelLink(callNumber: string): string {
+  const digits = callNumber.replace(/\D/g, '');
+  return `tel:${digits.length === 10 ? `+91${digits}` : digits}`;
+}
+
+export function isValidImageSrc(src?: string): boolean {
+  if (!src) return false;
+  return (
+    src.startsWith('/') ||
+    src.startsWith('https://') ||
+    src.startsWith('http://') ||
+    src.startsWith('data:image/')
+  );
+}
+
+/**
+ * Validates file type/size and compresses images to <= ~450KB Data URL for secure document vault storage.
+ */
+export async function prepareDocumentUpload(
+  file: File,
+  category: DocumentCategory
+): Promise<UploadedDocDraft> {
+  if (
+    !(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(file.type)
+  ) {
+    throw new Error('Only JPG, PNG, WebP images or PDF files are allowed.');
+  }
+  if (file.size <= 0 || file.size > MAX_UPLOAD_BYTES) {
+    throw new Error('File size must be under 5 MB.');
+  }
+
+  const docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+
+  if (file.type === 'application/pdf') {
+    if (file.size > 480 * 1024) {
+      throw new Error('PDF files must be under 480 KB, or upload a clear photo (JPG/PNG) of the document.');
+    }
+    const dataUrl = await readFileAsDataUrl(file);
+    return {
+      docId,
+      category,
+      fileName: file.name.slice(0, 150),
+      mimeType: 'application/pdf',
+      sizeBytes: file.size,
+      dataUrl,
+    };
+  }
+
+  // Compress image onto a bounded canvas so it stays crisp and strictly below Firestore's 700k char rule
+  const dataUrl = await compressImageToDataUrl(file, 1100, 0.78);
+  return {
+    docId,
+    category,
+    fileName: file.name.slice(0, 150),
+    mimeType: 'image/jpeg',
+    sizeBytes: Math.round((dataUrl.length * 3) / 4),
+    dataUrl,
+  };
+}
+
+export async function compressPublicImage(file: File): Promise<string> {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new Error('Please upload a JPG, PNG, or WebP image.');
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    throw new Error('Image must be smaller than 8 MB.');
+  }
+  return compressImageToDataUrl(file, 1400, 0.8);
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read selected file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function compressImageToDataUrl(file: File, maxDimension: number, quality: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      try {
+        let { width, height } = img;
+        if (width > maxDimension || height > maxDimension) {
+          const ratio = Math.min(maxDimension / width, maxDimension / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error('Image processing failed.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        let output = canvas.toDataURL('image/jpeg', quality);
+        if (output.length > 650000) {
+          output = canvas.toDataURL('image/jpeg', 0.55);
+        }
+        URL.revokeObjectURL(objectUrl);
+        resolve(output);
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Could not decode image file.'));
+    };
+    img.src = objectUrl;
+  });
+}
+
+export function formatFirestoreDate(value: unknown): string {
+  if (!value) return '—';
+  if (typeof value === 'string') {
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? value : d.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+  }
+  if (typeof value === 'object' && value !== null && 'toDate' in value && typeof (value as { toDate: () => Date }).toDate === 'function') {
+    return (value as { toDate: () => Date }).toDate().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+  }
+  return '—';
+}
+
+export function downloadBookingReceiptPdf(
+  booking: BookingRecord | BookingLookupRecord,
+  settings: WebsiteSettings
+) {
+  const doc = new jsPDF();
+  const customerName = 'customerName' in booking ? booking.customerName : booking.customerDisplayName;
+  const guests = 'guestCount' in booking ? booking.guestCount : booking.adults + booking.children;
+
+  // Header band
+  doc.setFillColor(11, 79, 108);
+  doc.rect(0, 0, 210, 36, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(18);
+  doc.text(settings.businessName, 14, 16);
+  doc.setFontSize(10);
+  doc.text(settings.tagline, 14, 23);
+  doc.text(`WhatsApp: ${settings.whatsappNumber}  |  Call: ${settings.callNumber}`, 14, 30);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(14);
+  doc.text(
+    booking.bookingStatus === 'Booking Confirmed' || booking.bookingStatus === 'Service Completed'
+      ? 'OFFICIAL BOOKING CONFIRMATION RECEIPT'
+      : 'BOOKING SUMMARY & SUBMISSION SLIP',
+    14,
+    48
+  );
+
+  doc.setFontSize(10);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Generated on: ${new Date().toLocaleString('en-IN')}`, 14, 55);
+
+  const rows: [string, string][] = [
+    ['Booking ID', booking.bookingId],
+    ['Customer Name', customerName],
+    ['Selected Service', booking.serviceName],
+    ['Package', booking.packageName || 'Standard'],
+    ['Booking Date', booking.endDate ? `${booking.bookingDate} to ${booking.endDate}` : booking.bookingDate],
+    ['Travellers / Units', String(guests)],
+    ['Total Amount', booking.totalAmount > 0 ? formatINR(booking.totalAmount) : 'To be confirmed by desk'],
+    ['Payable / Paid Amount', booking.payableNowAmount > 0 ? formatINR(booking.payableNowAmount) : 'Pending quote'],
+    ['Payment Status', booking.paymentStatus],
+    ['Booking Status', booking.bookingStatus],
+  ];
+
+  autoTable(doc, {
+    startY: 62,
+    head: [['Field', 'Details']],
+    body: rows,
+    theme: 'grid',
+    headStyles: { fillColor: [11, 79, 108], textColor: 255 },
+    styles: { fontSize: 10, cellPadding: 4 },
+  });
+
+  const finalY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || 165;
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    booking.paymentStatus === 'Payment Verified'
+      ? 'Payment has been verified by Riddhi Siddhi Yatra Club. Please carry this receipt and required ID proof.'
+      : 'Note: Payment verification is pending manual confirmation by our Rishikesh desk. Track status anytime using your Booking ID & mobile number.',
+    14,
+    finalY + 12,
+    { maxWidth: 180 }
+  );
+  doc.text(`Address: ${settings.address}`, 14, finalY + 28, { maxWidth: 180 });
+  doc.text(`Email: ${settings.email}`, 14, finalY + 35);
+
+  doc.save(`${booking.bookingId}_receipt.pdf`);
+}
+
+export function exportBookingsCsv(bookings: BookingRecord[], reportLabel: string) {
+  const headers = [
+    'Booking ID',
+    'Date',
+    'Customer Name',
+    'Mobile',
+    'Service',
+    'Package',
+    'Guests',
+    'Subtotal (INR)',
+    'Additional Charges (INR)',
+    'Discount (INR)',
+    'Total (INR)',
+    'Payable Now (INR)',
+    'Payment Status',
+    'Booking Status',
+  ];
+
+  const escapeCsv = (val: unknown) => {
+    const str = String(val ?? '').replace(/"/g, '""');
+    return `"${str}"`;
+  };
+
+  const lines = [
+    headers.map(escapeCsv).join(','),
+    ...bookings.map((b) =>
+      [
+        b.bookingId,
+        b.bookingDate,
+        b.customerName,
+        b.mobile,
+        b.serviceName,
+        b.packageName || 'Standard',
+        b.adults + b.children,
+        b.subtotal,
+        b.additionalCharges,
+        b.discountAmount,
+        b.totalAmount,
+        b.payableNowAmount,
+        b.paymentStatus,
+        b.bookingStatus,
+      ]
+        .map(escapeCsv)
+        .join(',')
+    ),
+  ];
+
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `riddhi_siddhi_${reportLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${new Date()
+    .toISOString()
+    .slice(0, 10)}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function exportBookingsReportPdf(
+  bookings: BookingRecord[],
+  reportTitle: string,
+  settings: WebsiteSettings
+) {
+  const doc = new jsPDF({ orientation: 'landscape' });
+  doc.setFillColor(11, 79, 108);
+  doc.rect(0, 0, 297, 26, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(15);
+  doc.text(`${settings.businessName} — ${reportTitle}`, 14, 16);
+  doc.setFontSize(9);
+  doc.text(`Generated: ${new Date().toLocaleString('en-IN')}`, 230, 16);
+
+  const verifiedRevenue = bookings
+    .filter((b) => b.paymentStatus === 'Payment Verified')
+    .reduce((sum, b) => sum + b.payableNowAmount, 0);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(10);
+  doc.text(
+    `Records: ${bookings.length}   |   Verified Payment Revenue: ${formatINR(verifiedRevenue)}`,
+    14,
+    34
+  );
+
+  autoTable(doc, {
+    startY: 40,
+    head: [
+      ['Booking ID', 'Date', 'Customer', 'Mobile', 'Service', 'Guests', 'Total', 'Payment Status', 'Booking Status'],
+    ],
+    body: bookings.map((b) => [
+      b.bookingId,
+      b.bookingDate,
+      b.customerName,
+      b.mobile,
+      b.serviceName,
+      String(b.adults + b.children),
+      formatINR(b.totalAmount),
+      b.paymentStatus,
+      b.bookingStatus,
+    ]),
+    headStyles: { fillColor: [11, 79, 108], textColor: 255 },
+    styles: { fontSize: 8.5, cellPadding: 3 },
+  });
+
+  doc.save(
+    `riddhi_siddhi_${reportTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${new Date()
+      .toISOString()
+      .slice(0, 10)}.pdf`
+  );
+}

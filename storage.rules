@@ -1,0 +1,43 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isVerifiedAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'godrikuop@gmail.com'
+          || request.auth.token.email == 'riddhisiddhiyatraclub@gmail.com'
+        );
+    }
+
+    function isAllowedCustomerUpload() {
+      return request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/(jpeg|png|webp)')
+          || request.resource.contentType == 'application/pdf'
+        );
+    }
+
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Private customer documents: Write-only for booking upload, strictly Admin-only read/delete
+    match /private-documents/{bookingId}/{fileName} {
+      allow read, delete: if isVerifiedAdmin();
+      allow create: if isAllowedCustomerUpload()
+        && bookingId.matches('^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$');
+      allow update: if false;
+    }
+
+    // Public website & gallery media: Public read, Admin-only write
+    match /public-media/{allMedia=**} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin()
+        && request.resource.size <= 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+  }
+}

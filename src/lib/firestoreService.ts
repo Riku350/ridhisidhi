@@ -1,0 +1,779 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  db,
+  handleFirestoreError,
+  OperationType,
+  uploadPrivateDocToStorageIfEnabled,
+} from './firebase';
+import { DEFAULT_GALLERY_ITEMS, DEFAULT_SERVICES_STRUCTURE, DEFAULT_SETTINGS } from './defaults';
+import type {
+  BookingLookupRecord,
+  BookingRecord,
+  BookingStatus,
+  BookingStatusLog,
+  GalleryPhoto,
+  Offer,
+  ParticipantDraft,
+  ParticipantRecord,
+  PaymentOption,
+  PaymentRecord,
+  PaymentStatus,
+  PrivateDocumentRecord,
+  ServiceItem,
+  ServicePackage,
+  TimelineEntry,
+  UploadedDocDraft,
+  WebsiteSettings,
+} from '../types/models';
+
+export interface PublicSiteData {
+  settings: WebsiteSettings;
+  services: ServiceItem[];
+  packages: ServicePackage[];
+  offers: Offer[];
+  gallery: GalleryPhoto[];
+  hasDbServices: boolean;
+  hasDbSettings: boolean;
+}
+
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export async function fetchPublicSiteData(): Promise<PublicSiteData> {
+  let settings: WebsiteSettings = { ...DEFAULT_SETTINGS };
+  let hasDbSettings = false;
+  let services: ServiceItem[] = [];
+  let hasDbServices = false;
+  let packages: ServicePackage[] = [];
+  let offers: Offer[] = [];
+  let gallery: GalleryPhoto[] = [];
+
+  try {
+    const settingsSnap = await getDoc(doc(db, 'website_settings', 'main'));
+    if (settingsSnap.exists()) {
+      settings = { ...DEFAULT_SETTINGS, ...(settingsSnap.data() as WebsiteSettings) };
+      hasDbSettings = true;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, 'website_settings/main');
+  }
+
+  try {
+    const svcSnap = await getDocs(query(collection(db, 'services'), limit(60)));
+    if (!svcSnap.empty) {
+      hasDbServices = true;
+      services = svcSnap.docs
+        .map((d) => ({ ...(d.data() as ServiceItem), id: d.id }))
+        .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+    } else {
+      services = DEFAULT_SERVICES_STRUCTURE;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'services');
+  }
+
+  try {
+    const pkgSnap = await getDocs(query(collection(db, 'packages'), limit(120)));
+    packages = pkgSnap.docs.map((d) => ({ ...(d.data() as ServicePackage), id: d.id }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'packages');
+  }
+
+  try {
+    const offerSnap = await getDocs(query(collection(db, 'offers'), limit(50)));
+    offers = offerSnap.docs.map((d) => ({ ...(d.data() as Offer), id: d.id }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'offers');
+  }
+
+  try {
+    const galSnap = await getDocs(query(collection(db, 'gallery'), limit(60)));
+    if (!galSnap.empty) {
+      gallery = galSnap.docs
+        .map((d) => ({ ...(d.data() as GalleryPhoto), id: d.id }))
+        .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+    } else {
+      gallery = DEFAULT_GALLERY_ITEMS;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'gallery');
+  }
+
+  return {
+    settings,
+    services,
+    packages,
+    offers,
+    gallery,
+    hasDbServices,
+    hasDbSettings,
+  };
+}
+
+export interface SubmitBookingInput {
+  bookingId: string;
+  lookupKey: string;
+  service: ServiceItem;
+  selectedPackage: ServicePackage | null;
+  customerName: string;
+  mobile: string;
+  whatsapp: string;
+  email: string;
+  adults: number;
+  children: number;
+  bookingDate: string;
+  endDate: string;
+  rentalDays: number;
+  preferredTime: string;
+  pickupLocation: string;
+  scootyModel: string;
+  emergencyContact: string;
+  travelFrom: string;
+  travelTo: string;
+  travelClass: string;
+  specialRequirements: string;
+  additionalNotes: string;
+  offerCode: string;
+  subtotal: number;
+  additionalCharges: number;
+  discountAmount: number;
+  totalAmount: number;
+  payableNowAmount: number;
+  paymentOption: PaymentOption;
+  upiIdUsed: string;
+  utrNumber: string;
+  paymentScreenshot: UploadedDocDraft | null;
+  participants: ParticipantDraft[];
+  privacyConsent: boolean;
+}
+
+export async function submitCustomerBooking(input: SubmitBookingInput): Promise<BookingRecord> {
+  const nowIso = new Date().toISOString();
+  const initialStatus: BookingStatus = 'Payment Verification Pending';
+  const initialPaymentStatus: PaymentStatus = 'Payment Verification Pending';
+
+  const privateDocsToWrite: {
+    docId: string;
+    category: UploadedDocDraft['category'];
+    fileName: string;
+    mimeType: UploadedDocDraft['mimeType'];
+    sizeBytes: number;
+    dataUrl: string;
+    storagePath: string;
+  }[] = [];
+
+  const registerDoc = async (draft?: UploadedDocDraft | null): Promise<string | undefined> => {
+    if (!draft) return undefined;
+    let storagePath = '';
+    try {
+      const res = await fetch(draft.dataUrl);
+      const blob = await res.blob();
+      storagePath = await uploadPrivateDocToStorageIfEnabled(
+        blob,
+        input.bookingId,
+        draft.docId,
+        draft.mimeType
+      );
+    } catch {
+      storagePath = '';
+    }
+    privateDocsToWrite.push({
+      docId: draft.docId,
+      category: draft.category,
+      fileName: draft.fileName.slice(0, 155),
+      mimeType: draft.mimeType,
+      sizeBytes: Math.max(1, Math.min(5242880, draft.sizeBytes)),
+      dataUrl: draft.dataUrl.slice(0, 699000),
+      storagePath,
+    });
+    return draft.docId;
+  };
+
+  const screenshotDocId = await registerDoc(input.paymentScreenshot);
+
+  const normalizedParticipants: {
+    id: string;
+    payload: Record<string, unknown>;
+  }[] = [];
+
+  const effectiveParticipants: ParticipantDraft[] =
+    input.participants.length > 0
+      ? input.participants
+      : [
+          {
+            id: 'p_1',
+            fullName: input.customerName.trim(),
+            age: '25',
+            gender: '',
+            mobile: input.mobile.replace(/\D/g, ''),
+            idType: '',
+            idNumber: '',
+          },
+        ];
+
+  for (let idx = 0; idx < effectiveParticipants.length; idx++) {
+    const p = effectiveParticipants[idx];
+    const idFrontDocId = await registerDoc(p.idFront);
+    const idBackDocId = await registerDoc(p.idBack);
+    const photoDocId = await registerDoc(p.photo);
+    const drivingLicenceDocId = await registerDoc(p.drivingLicence);
+
+    const parsedAge = Math.max(1, Math.min(120, Number(p.age) || 18));
+    normalizedParticipants.push({
+      id: `part_${idx + 1}_${Math.random().toString(36).slice(2, 7)}`,
+      payload: stripUndefined({
+        bookingId: input.bookingId,
+        fullName: (p.fullName.trim() || input.customerName.trim()).slice(0, 120),
+        age: parsedAge,
+        gender: p.gender?.trim().slice(0, 30) || undefined,
+        mobile: p.mobile?.replace(/\D/g, '').slice(0, 15) || undefined,
+        idType: p.idType?.trim().slice(0, 60) || undefined,
+        idNumber: p.idNumber?.trim().slice(0, 60) || undefined,
+        idFrontDocId,
+        idBackDocId,
+        photoDocId,
+        drivingLicenceDocId,
+        createdAt: serverTimestamp(),
+      }),
+    });
+  }
+
+  const bookingPayload = stripUndefined({
+    bookingId: input.bookingId,
+    lookupKey: input.lookupKey,
+    serviceId: input.service.id,
+    serviceName: input.service.name.slice(0, 120),
+    serviceCategory: input.service.category,
+    formType: input.service.formType,
+    packageId: input.selectedPackage?.id || undefined,
+    packageName: input.selectedPackage?.name.slice(0, 120) || undefined,
+    customerName: input.customerName.trim().slice(0, 120),
+    mobile: input.mobile.replace(/\D/g, '').slice(0, 15),
+    whatsapp: input.whatsapp.replace(/\D/g, '').slice(0, 15) || undefined,
+    email: input.email.trim().slice(0, 160) || undefined,
+    adults: Math.max(1, Math.min(100, input.adults)),
+    children: Math.max(0, Math.min(100, input.children)),
+    bookingDate: input.bookingDate,
+    endDate: input.endDate || undefined,
+    rentalDays: input.rentalDays >= 1 ? Math.min(90, input.rentalDays) : undefined,
+    preferredTime: input.preferredTime.trim().slice(0, 60) || undefined,
+    pickupLocation: input.pickupLocation.trim().slice(0, 200) || undefined,
+    scootyModel: input.scootyModel.trim().slice(0, 100) || undefined,
+    emergencyContact: input.emergencyContact.trim().slice(0, 120) || undefined,
+    travelFrom: input.travelFrom.trim().slice(0, 120) || undefined,
+    travelTo: input.travelTo.trim().slice(0, 120) || undefined,
+    travelClass: input.travelClass.trim().slice(0, 80) || undefined,
+    specialRequirements: input.specialRequirements.trim().slice(0, 1000) || undefined,
+    additionalNotes: input.additionalNotes.trim().slice(0, 1000) || undefined,
+    offerCode: input.offerCode.trim().toUpperCase().slice(0, 40) || undefined,
+    subtotal: Math.max(0, Math.round(input.subtotal)),
+    additionalCharges: Math.max(0, Math.round(input.additionalCharges)),
+    discountAmount: Math.max(0, Math.round(input.discountAmount)),
+    totalAmount: Math.max(0, Math.round(input.totalAmount)),
+    payableNowAmount: Math.max(0, Math.min(Math.round(input.totalAmount), Math.round(input.payableNowAmount))),
+    paymentOption: input.paymentOption,
+    paymentStatus: initialPaymentStatus,
+    bookingStatus: initialStatus,
+    privacyConsent: true,
+    isTicketRequest: input.service.formType === 'ticket',
+    participantCount: normalizedParticipants.length,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  const initialTimeline: TimelineEntry[] = [
+    {
+      step: 'Booking Submitted',
+      timestamp: nowIso,
+      note: 'Booking received by Riddhi Siddhi Yatra Club.',
+    },
+    {
+      step: 'Payment Verification Pending',
+      timestamp: nowIso,
+      note:
+        input.utrNumber.trim()
+          ? `Payment reference (${input.utrNumber.trim()}) submitted for manual desk verification.`
+          : 'Awaiting manual payment/quote verification by our Rishikesh desk.',
+    },
+  ];
+
+  const lookupPayload = stripUndefined({
+    bookingId: input.bookingId,
+    customerDisplayName: input.customerName.trim().slice(0, 120),
+    serviceName: input.service.name.slice(0, 120),
+    serviceCategory: input.service.category,
+    packageName: input.selectedPackage?.name.slice(0, 120) || undefined,
+    bookingDate: input.bookingDate,
+    endDate: input.endDate || undefined,
+    guestCount: Math.max(1, input.adults + input.children),
+    totalAmount: Math.max(0, Math.round(input.totalAmount)),
+    payableNowAmount: Math.max(0, Math.min(Math.round(input.totalAmount), Math.round(input.payableNowAmount))),
+    paymentStatus: initialPaymentStatus,
+    bookingStatus: initialStatus,
+    isTicketRequest: input.service.formType === 'ticket',
+    timeline: initialTimeline,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  const paymentId = `pay_${input.bookingId.replace(/[^a-zA-Z0-9]/g, '_')}`;
+  const paymentPayload = stripUndefined({
+    bookingId: input.bookingId,
+    amountExpected: Math.max(0, Math.round(input.payableNowAmount)),
+    amountClaimed: Math.max(0, Math.round(input.payableNowAmount)),
+    paymentOption: input.paymentOption,
+    upiIdUsed: input.upiIdUsed.trim().slice(0, 120) || undefined,
+    utrNumber: input.utrNumber.trim().slice(0, 80) || undefined,
+    screenshotDocId,
+    status: initialPaymentStatus,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const logPayload = stripUndefined({
+    bookingId: input.bookingId,
+    newStatus: initialStatus,
+    actionType: 'booking_submitted',
+    actorEmail: 'customer',
+    note: input.utrNumber.trim()
+      ? `Customer submitted booking with UTR: ${input.utrNumber.trim()}`
+      : 'Customer submitted booking request.',
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'bookings', input.bookingId), bookingPayload);
+    batch.set(doc(db, 'booking_lookups', input.lookupKey), lookupPayload);
+    batch.set(doc(db, 'payments', paymentId), paymentPayload);
+    batch.set(doc(db, 'booking_status_logs', logId), logPayload);
+
+    for (const part of normalizedParticipants) {
+      batch.set(doc(db, 'bookings', input.bookingId, 'participants', part.id), part.payload);
+    }
+
+    for (const pdoc of privateDocsToWrite) {
+      batch.set(
+        doc(db, 'private_documents', pdoc.docId),
+        stripUndefined({
+          bookingId: input.bookingId,
+          category: pdoc.category,
+          fileName: pdoc.fileName,
+          mimeType: pdoc.mimeType,
+          sizeBytes: pdoc.sizeBytes,
+          storagePath: pdoc.storagePath || undefined,
+          dataUrl: pdoc.dataUrl,
+          createdAt: serverTimestamp(),
+        })
+      );
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `bookings/${input.bookingId}`);
+  }
+
+  return {
+    ...(bookingPayload as unknown as BookingRecord),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function lookupCustomerBooking(
+  bookingId: string,
+  mobile: string
+): Promise<BookingLookupRecord | null> {
+  const res = await fetch('/api/lookup/hash', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ bookingId, mobile }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to verify booking lookup details.');
+  }
+
+  try {
+    const snap = await getDoc(doc(db, 'booking_lookups', data.lookupKey));
+    if (!snap.exists()) return null;
+    return snap.data() as BookingLookupRecord;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `booking_lookups/${data.lookupKey}`);
+  }
+}
+
+// ============================================================================
+// ADMIN FIRESTORE OPERATIONS
+// ============================================================================
+
+export async function fetchAdminBookingsAndPayments(): Promise<{
+  bookings: BookingRecord[];
+  payments: PaymentRecord[];
+  logs: BookingStatusLog[];
+}> {
+  try {
+    const [bSnap, pSnap, lSnap] = await Promise.all([
+      getDocs(query(collection(db, 'bookings'), orderBy('createdAt', 'desc'), limit(200))),
+      getDocs(query(collection(db, 'payments'), orderBy('createdAt', 'desc'), limit(200))),
+      getDocs(query(collection(db, 'booking_status_logs'), orderBy('createdAt', 'desc'), limit(120))),
+    ]);
+
+    return {
+      bookings: bSnap.docs.map((d) => ({ ...(d.data() as BookingRecord), id: d.id })),
+      payments: pSnap.docs.map((d) => ({ ...(d.data() as PaymentRecord), id: d.id })),
+      logs: lSnap.docs.map((d) => ({ ...(d.data() as BookingStatusLog), id: d.id })),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'bookings');
+  }
+}
+
+export async function fetchBookingParticipantsAdmin(bookingId: string): Promise<ParticipantRecord[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'bookings', bookingId, 'participants'), limit(100))
+    );
+    return snap.docs.map((d) => ({ ...(d.data() as ParticipantRecord), id: d.id }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `bookings/${bookingId}/participants`);
+  }
+}
+
+export async function fetchPrivateDocumentAdmin(docId: string): Promise<PrivateDocumentRecord | null> {
+  try {
+    const snap = await getDoc(doc(db, 'private_documents', docId));
+    if (!snap.exists()) return null;
+    return { ...(snap.data() as PrivateDocumentRecord), id: snap.id };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `private_documents/${docId}`);
+  }
+}
+
+export async function adminUpdateBookingStatus(params: {
+  booking: BookingRecord;
+  payment?: PaymentRecord | null;
+  newBookingStatus: BookingStatus;
+  newPaymentStatus: PaymentStatus;
+  adminNotes: string;
+  rejectionReason: string;
+  actionType: string;
+  actorEmail: string;
+  logNote: string;
+}): Promise<void> {
+  const {
+    booking,
+    payment,
+    newBookingStatus,
+    newPaymentStatus,
+    adminNotes,
+    rejectionReason,
+    actionType,
+    actorEmail,
+    logNote,
+  } = params;
+
+  try {
+    const lookupRef = doc(db, 'booking_lookups', booking.lookupKey);
+    const lookupSnap = await getDoc(lookupRef);
+    const existingTimeline: TimelineEntry[] = lookupSnap.exists()
+      ? ((lookupSnap.data() as BookingLookupRecord).timeline || [])
+      : [];
+
+    const nextTimeline: TimelineEntry[] = [
+      ...existingTimeline.slice(-13),
+      {
+        step: newBookingStatus,
+        timestamp: new Date().toISOString(),
+        note: rejectionReason.trim() || logNote || `Updated to ${newBookingStatus}`,
+      },
+    ];
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'bookings', booking.bookingId), {
+      paymentStatus: newPaymentStatus,
+      bookingStatus: newBookingStatus,
+      adminNotes: adminNotes.slice(0, 2000),
+      rejectionReason: rejectionReason.slice(0, 500),
+      updatedAt: serverTimestamp(),
+    });
+
+    if (lookupSnap.exists()) {
+      batch.update(lookupRef, {
+        paymentStatus: newPaymentStatus,
+        bookingStatus: newBookingStatus,
+        rejectionReason: rejectionReason.slice(0, 500),
+        timeline: nextTimeline,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (payment?.id) {
+      batch.update(doc(db, 'payments', payment.id), {
+        status: newPaymentStatus,
+        verifiedBy: actorEmail.slice(0, 160),
+        rejectionReason: rejectionReason.slice(0, 500),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    batch.set(
+      doc(db, 'booking_status_logs', logId),
+      stripUndefined({
+        bookingId: booking.bookingId,
+        previousStatus: booking.bookingStatus,
+        newStatus: newBookingStatus,
+        actionType: actionType.slice(0, 60),
+        actorEmail: actorEmail.slice(0, 160),
+        note: (logNote || rejectionReason || `Status updated to ${newBookingStatus}`).slice(0, 500),
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `bookings/${booking.bookingId}`);
+  }
+}
+
+export async function adminSaveWebsiteSettings(settings: WebsiteSettings): Promise<void> {
+  const payload = stripUndefined({
+    businessName: settings.businessName.trim().slice(0, 120),
+    tagline: settings.tagline.trim().slice(0, 180),
+    heroTitle: settings.heroTitle.trim().slice(0, 180),
+    heroSubtitle: settings.heroSubtitle.trim().slice(0, 320),
+    heroImageUrl: settings.heroImageUrl?.slice(0, 700000) || '',
+    bannerText: settings.bannerText?.trim().slice(0, 240) || '',
+    logoUrl: settings.logoUrl?.slice(0, 700000) || '',
+    email: settings.email.trim().slice(0, 160),
+    whatsappNumber: settings.whatsappNumber.replace(/\D/g, '').slice(0, 15),
+    callNumber: settings.callNumber.replace(/\D/g, '').slice(0, 15),
+    address: settings.address.trim().slice(0, 300),
+    aboutText: settings.aboutText?.trim().slice(0, 3000) || '',
+    upiId: settings.upiId?.trim().slice(0, 120) || '',
+    upiDisplayName: settings.upiDisplayName.trim().slice(0, 120),
+    customQrImageUrl: settings.customQrImageUrl?.slice(0, 700000) || '',
+    paymentInstructions: settings.paymentInstructions?.trim().slice(0, 1500) || '',
+    advancePaymentPercent: Math.max(0, Math.min(100, Number(settings.advancePaymentPercent) || 0)),
+    allowPartialPayment: Boolean(settings.allowPartialPayment),
+    refundPolicy: settings.refundPolicy?.trim().slice(0, 4000) || '',
+    privacyPolicy: settings.privacyPolicy?.trim().slice(0, 4000) || '',
+    termsPolicy: settings.termsPolicy?.trim().slice(0, 4000) || '',
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await setDoc(doc(db, 'website_settings', 'main'), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'website_settings/main');
+  }
+}
+
+export async function adminSaveService(service: ServiceItem): Promise<void> {
+  const docId = service.id || service.slug;
+  const payload = stripUndefined({
+    slug: service.slug.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 80),
+    name: service.name.trim().slice(0, 120),
+    category: service.category,
+    formType: service.formType,
+    shortDescription: service.shortDescription.trim().slice(0, 280),
+    description: service.description.trim().slice(0, 3000),
+    images: (service.images || []).filter(Boolean).slice(0, 10),
+    pricingUnit: service.pricingUnit,
+    basePrice: Math.max(0, Number(service.basePrice) || 0),
+    priceConfigured: Number(service.basePrice) > 0 || Boolean(service.priceConfigured),
+    active: Boolean(service.active),
+    availableDates: (service.availableDates || []).filter(Boolean).slice(0, 60),
+    timeSlots: (service.timeSlots || []).filter(Boolean).slice(0, 20),
+    maxDailyBookings: Math.max(1, Math.min(500, Number(service.maxDailyBookings) || 20)),
+    instructions: (service.instructions || '').trim().slice(0, 2000),
+    safetyRequirements: (service.safetyRequirements || '').trim().slice(0, 2000),
+    minAge: Math.max(0, Math.min(100, Number(service.minAge) || 0)),
+    requiresIdProof: Boolean(service.requiresIdProof),
+    idRequirementReason: (service.idRequirementReason || '').trim().slice(0, 600),
+    requiresDrivingLicence: Boolean(service.requiresDrivingLicence),
+    requiresParticipantPhoto: Boolean(service.requiresParticipantPhoto),
+    itinerary: (service.itinerary || '').trim().slice(0, 4000),
+    inclusions: (service.inclusions || []).filter(Boolean).slice(0, 20),
+    exclusions: (service.exclusions || []).filter(Boolean).slice(0, 20),
+    duration: (service.duration || '').trim().slice(0, 100),
+    sortOrder: Math.max(0, Math.min(999, Number(service.sortOrder) || 1)),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await setDoc(doc(db, 'services', docId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `services/${docId}`);
+  }
+}
+
+export async function adminDeleteService(serviceId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'services', serviceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `services/${serviceId}`);
+  }
+}
+
+export async function adminInitializeCoreCatalog(): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    for (const svc of DEFAULT_SERVICES_STRUCTURE) {
+      const { id, ...rest } = svc;
+      batch.set(
+        doc(db, 'services', id),
+        stripUndefined({
+          ...rest,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'services');
+  }
+}
+
+export async function adminSavePackage(pkg: ServicePackage): Promise<void> {
+  const pkgId = pkg.id || `pkg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const payload = stripUndefined({
+    serviceId: pkg.serviceId,
+    name: pkg.name.trim().slice(0, 120),
+    description: pkg.description.trim().slice(0, 1500),
+    price: Math.max(0, Number(pkg.price) || 0),
+    additionalCharges: Math.max(0, Number(pkg.additionalCharges) || 0),
+    pricingUnit: pkg.pricingUnit,
+    duration: (pkg.duration || '').trim().slice(0, 100),
+    inclusions: (pkg.inclusions || []).filter(Boolean).slice(0, 20),
+    exclusions: (pkg.exclusions || []).filter(Boolean).slice(0, 20),
+    active: Boolean(pkg.active),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await setDoc(doc(db, 'packages', pkgId), payload);
+    // Mark parent service priceConfigured if price > 0
+    if (Number(pkg.price) > 0) {
+      const svcRef = doc(db, 'services', pkg.serviceId);
+      const svcSnap = await getDoc(svcRef);
+      if (svcSnap.exists()) {
+        const current = svcSnap.data() as ServiceItem;
+        await updateDoc(svcRef, {
+          ...current,
+          priceConfigured: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `packages/${pkgId}`);
+  }
+}
+
+export async function adminDeletePackage(pkgId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'packages', pkgId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `packages/${pkgId}`);
+  }
+}
+
+export async function adminSaveOffer(offer: Offer): Promise<void> {
+  const offerId = offer.id || `offer_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const payload = stripUndefined({
+    code: offer.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 30),
+    title: offer.title.trim().slice(0, 120),
+    description: (offer.description || '').trim().slice(0, 500),
+    discountType: offer.discountType,
+    discountValue: Math.max(0, Number(offer.discountValue) || 0),
+    minBookingAmount: Math.max(0, Number(offer.minBookingAmount) || 0),
+    applicableCategory: offer.applicableCategory,
+    validUntil: (offer.validUntil || '').trim().slice(0, 10),
+    active: Boolean(offer.active),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await setDoc(doc(db, 'offers', offerId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `offers/${offerId}`);
+  }
+}
+
+export async function adminDeleteOffer(offerId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'offers', offerId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `offers/${offerId}`);
+  }
+}
+
+export async function adminSaveGalleryPhoto(photo: GalleryPhoto): Promise<void> {
+  const photoId = photo.id || `gal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const payload = stripUndefined({
+    title: photo.title.trim().slice(0, 120),
+    category: photo.category,
+    imageUrl: photo.imageUrl.slice(0, 700000),
+    caption: (photo.caption || '').trim().slice(0, 300),
+    customerConsentConfirmed: Boolean(photo.customerConsentConfirmed),
+    sortOrder: Math.max(0, Math.min(999, Number(photo.sortOrder) || 1)),
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await setDoc(doc(db, 'gallery', photoId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `gallery/${photoId}`);
+  }
+}
+
+export async function adminDeleteGalleryPhoto(photoId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'gallery', photoId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `gallery/${photoId}`);
+  }
+}
+
+export async function fetchServiceBookingCountOnDate(
+  serviceId: string,
+  bookingDate: string
+): Promise<number> {
+  // Admin-only helper for checking capacity
+  try {
+    const q = query(
+      collection(db, 'bookings'),
+      where('serviceId', '==', serviceId),
+      where('bookingDate', '==', bookingDate),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.size;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'bookings');
+  }
+}

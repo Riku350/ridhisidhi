@@ -1,0 +1,575 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // 0. GLOBAL DEFAULT-DENY SAFETY NET
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // 1. PRIMITIVES & IDENTITY HELPERS
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedAdminEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'godrikuop@gmail.com'
+          || request.auth.token.email == 'riddhisiddhiyatraclub@gmail.com'
+        );
+    }
+
+    function isAdmin() {
+      return isVerifiedAdminEmail();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBookingId(id) {
+      return id is string && id.size() >= 10 && id.size() <= 32 && id.matches('^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$');
+    }
+
+    function isValidLookupKey(key) {
+      return key is string && key.size() == 64 && key.matches('^[a-f0-9]{64}$');
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isStringList(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is string);
+    }
+
+    // =========================================================================
+    // 2. VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP)
+    // =========================================================================
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'name', 'role', 'createdAt'])
+        && data.keys().hasOnly(['email', 'name', 'role', 'createdAt'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWebsiteSettings(data) {
+      return data.keys().hasAll([
+          'businessName', 'tagline', 'heroTitle', 'heroSubtitle',
+          'email', 'whatsappNumber', 'callNumber', 'address',
+          'upiDisplayName', 'advancePaymentPercent', 'allowPartialPayment', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'businessName', 'tagline', 'heroTitle', 'heroSubtitle', 'heroImageUrl',
+          'bannerText', 'logoUrl', 'email', 'whatsappNumber', 'callNumber',
+          'address', 'aboutText', 'upiId', 'upiDisplayName', 'customQrImageUrl',
+          'paymentInstructions', 'advancePaymentPercent', 'allowPartialPayment',
+          'refundPolicy', 'privacyPolicy', 'termsPolicy', 'updatedAt'
+        ])
+        && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 120
+        && data.tagline is string && data.tagline.size() <= 180
+        && data.heroTitle is string && data.heroTitle.size() >= 5 && data.heroTitle.size() <= 180
+        && data.heroSubtitle is string && data.heroSubtitle.size() <= 320
+        && isOptString(data, 'heroImageUrl', 700000)
+        && isOptString(data, 'bannerText', 240)
+        && isOptString(data, 'logoUrl', 700000)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.whatsappNumber is string && data.whatsappNumber.size() >= 10 && data.whatsappNumber.size() <= 15 && data.whatsappNumber.matches('^[0-9]{10,15}$')
+        && data.callNumber is string && data.callNumber.size() >= 10 && data.callNumber.size() <= 15 && data.callNumber.matches('^[0-9]{10,15}$')
+        && data.address is string && data.address.size() <= 300
+        && isOptString(data, 'aboutText', 3000)
+        && isOptString(data, 'upiId', 120)
+        && data.upiDisplayName is string && data.upiDisplayName.size() <= 120
+        && isOptString(data, 'customQrImageUrl', 700000)
+        && isOptString(data, 'paymentInstructions', 1500)
+        && data.advancePaymentPercent is number && data.advancePaymentPercent >= 0 && data.advancePaymentPercent <= 100
+        && data.allowPartialPayment is bool
+        && isOptString(data, 'refundPolicy', 4000)
+        && isOptString(data, 'privacyPolicy', 4000)
+        && isOptString(data, 'termsPolicy', 4000)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidService(data) {
+      return data.keys().hasAll([
+          'slug', 'name', 'category', 'formType', 'shortDescription', 'description',
+          'pricingUnit', 'basePrice', 'priceConfigured', 'active', 'maxDailyBookings',
+          'minAge', 'requiresIdProof', 'requiresDrivingLicence', 'requiresParticipantPhoto',
+          'sortOrder', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slug', 'name', 'category', 'formType', 'shortDescription', 'description',
+          'images', 'pricingUnit', 'basePrice', 'priceConfigured', 'active',
+          'availableDates', 'timeSlots', 'maxDailyBookings', 'instructions',
+          'safetyRequirements', 'minAge', 'requiresIdProof', 'idRequirementReason',
+          'requiresDrivingLicence', 'requiresParticipantPhoto', 'itinerary',
+          'inclusions', 'exclusions', 'duration', 'sortOrder', 'updatedAt'
+        ])
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.category in ['adventure', 'spiritual', 'transport']
+        && data.formType in ['standard', 'scooty', 'chardham', 'ticket', 'guide']
+        && data.shortDescription is string && data.shortDescription.size() <= 280
+        && data.description is string && data.description.size() <= 3000
+        && (!('images' in data) || isStringList(data.images, 10))
+        && data.pricingUnit in ['per_person', 'per_day', 'per_package', 'per_hour', 'service_charge']
+        && data.basePrice is number && data.basePrice >= 0 && data.basePrice <= 10000000
+        && data.priceConfigured is bool
+        && data.active is bool
+        && (!('availableDates' in data) || isStringList(data.availableDates, 60))
+        && (!('timeSlots' in data) || isStringList(data.timeSlots, 20))
+        && data.maxDailyBookings is number && data.maxDailyBookings >= 1 && data.maxDailyBookings <= 500
+        && isOptString(data, 'instructions', 2000)
+        && isOptString(data, 'safetyRequirements', 2000)
+        && data.minAge is number && data.minAge >= 0 && data.minAge <= 100
+        && data.requiresIdProof is bool
+        && isOptString(data, 'idRequirementReason', 600)
+        && data.requiresDrivingLicence is bool
+        && data.requiresParticipantPhoto is bool
+        && isOptString(data, 'itinerary', 4000)
+        && (!('inclusions' in data) || isStringList(data.inclusions, 20))
+        && (!('exclusions' in data) || isStringList(data.exclusions, 20))
+        && isOptString(data, 'duration', 100)
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 999
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPackage(data) {
+      return data.keys().hasAll([
+          'serviceId', 'name', 'description', 'price', 'additionalCharges',
+          'pricingUnit', 'active', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'serviceId', 'name', 'description', 'price', 'additionalCharges',
+          'pricingUnit', 'duration', 'inclusions', 'exclusions', 'active', 'updatedAt'
+        ])
+        && isValidId(data.serviceId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.description is string && data.description.size() <= 1500
+        && data.price is number && data.price >= 0 && data.price <= 10000000
+        && data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 1000000
+        && data.pricingUnit in ['per_person', 'per_day', 'per_package', 'per_hour', 'service_charge']
+        && isOptString(data, 'duration', 100)
+        && (!('inclusions' in data) || isStringList(data.inclusions, 20))
+        && (!('exclusions' in data) || isStringList(data.exclusions, 20))
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+          'bookingId', 'lookupKey', 'serviceId', 'serviceName', 'serviceCategory', 'formType',
+          'customerName', 'mobile', 'adults', 'children', 'bookingDate',
+          'subtotal', 'additionalCharges', 'discountAmount', 'totalAmount', 'payableNowAmount',
+          'paymentOption', 'paymentStatus', 'bookingStatus', 'privacyConsent',
+          'isTicketRequest', 'participantCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookingId', 'lookupKey', 'serviceId', 'serviceName', 'serviceCategory', 'formType',
+          'packageId', 'packageName', 'customerName', 'mobile', 'whatsapp', 'email',
+          'adults', 'children', 'bookingDate', 'endDate', 'rentalDays', 'preferredTime',
+          'pickupLocation', 'scootyModel', 'emergencyContact', 'travelFrom', 'travelTo',
+          'travelClass', 'specialRequirements', 'additionalNotes', 'offerCode',
+          'subtotal', 'additionalCharges', 'discountAmount', 'totalAmount', 'payableNowAmount',
+          'paymentOption', 'paymentStatus', 'bookingStatus', 'privacyConsent',
+          'isTicketRequest', 'adminNotes', 'rejectionReason', 'participantCount',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidBookingId(data.bookingId)
+        && isValidLookupKey(data.lookupKey)
+        && isValidId(data.serviceId)
+        && data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 120
+        && data.serviceCategory in ['adventure', 'spiritual', 'transport']
+        && data.formType in ['standard', 'scooty', 'chardham', 'ticket', 'guide']
+        && isOptString(data, 'packageId', 128)
+        && isOptString(data, 'packageName', 120)
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120
+        && data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 15 && data.mobile.matches('^[0-9]{10,15}$')
+        && isOptString(data, 'whatsapp', 15)
+        && isOptString(data, 'email', 160)
+        && data.adults is number && data.adults >= 1 && data.adults <= 100
+        && data.children is number && data.children >= 0 && data.children <= 100
+        && data.bookingDate is string && data.bookingDate.size() == 10 && data.bookingDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isOptString(data, 'endDate', 10)
+        && isOptNumber(data, 'rentalDays', 1, 90)
+        && isOptString(data, 'preferredTime', 60)
+        && isOptString(data, 'pickupLocation', 200)
+        && isOptString(data, 'scootyModel', 100)
+        && isOptString(data, 'emergencyContact', 120)
+        && isOptString(data, 'travelFrom', 120)
+        && isOptString(data, 'travelTo', 120)
+        && isOptString(data, 'travelClass', 80)
+        && isOptString(data, 'specialRequirements', 1000)
+        && isOptString(data, 'additionalNotes', 1000)
+        && isOptString(data, 'offerCode', 40)
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 50000000
+        && data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 10000000
+        && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 50000000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 50000000
+        && data.payableNowAmount is number && data.payableNowAmount >= 0 && data.payableNowAmount <= data.totalAmount
+        && data.paymentOption in ['full', 'advance', 'inquiry']
+        && data.paymentStatus in ['Payment Verification Pending', 'Payment Verified', 'Payment Rejected']
+        && data.bookingStatus in [
+          'Booking Submitted',
+          'Payment Verification Pending',
+          'Payment Verified',
+          'Booking Confirmed',
+          'Service Scheduled',
+          'Service Completed',
+          'Booking Rejected',
+          'Booking Cancelled'
+        ]
+        && data.privacyConsent == true
+        && data.isTicketRequest is bool
+        && isOptString(data, 'adminNotes', 2000)
+        && isOptString(data, 'rejectionReason', 500)
+        && data.participantCount is number && data.participantCount >= 1 && data.participantCount <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidParticipant(data, bookingId) {
+      return data.keys().hasAll(['bookingId', 'fullName', 'age', 'createdAt'])
+        && data.keys().hasOnly([
+          'bookingId', 'fullName', 'age', 'gender', 'mobile',
+          'idType', 'idNumber', 'idFrontDocId', 'idBackDocId',
+          'photoDocId', 'drivingLicenceDocId', 'createdAt'
+        ])
+        && data.bookingId == bookingId
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.age is number && data.age >= 1 && data.age <= 120
+        && isOptString(data, 'gender', 30)
+        && isOptString(data, 'mobile', 15)
+        && isOptString(data, 'idType', 60)
+        && isOptString(data, 'idNumber', 60)
+        && isOptString(data, 'idFrontDocId', 128)
+        && isOptString(data, 'idBackDocId', 128)
+        && isOptString(data, 'photoDocId', 128)
+        && isOptString(data, 'drivingLicenceDocId', 128)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPrivateDocument(data) {
+      return data.keys().hasAll(['bookingId', 'category', 'fileName', 'mimeType', 'sizeBytes', 'createdAt'])
+        && data.keys().hasOnly(['bookingId', 'category', 'fileName', 'mimeType', 'sizeBytes', 'storagePath', 'dataUrl', 'createdAt'])
+        && isValidBookingId(data.bookingId)
+        && data.category in ['id_front', 'id_back', 'driving_licence', 'participant_photo', 'payment_screenshot']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 5242880
+        && isOptString(data, 'storagePath', 300)
+        && isOptString(data, 'dataUrl', 700000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll(['bookingId', 'amountExpected', 'amountClaimed', 'paymentOption', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'bookingId', 'amountExpected', 'amountClaimed', 'paymentOption',
+          'upiIdUsed', 'utrNumber', 'screenshotDocId', 'status',
+          'verifiedBy', 'rejectionReason', 'createdAt', 'updatedAt'
+        ])
+        && isValidBookingId(data.bookingId)
+        && data.amountExpected is number && data.amountExpected >= 0 && data.amountExpected <= 50000000
+        && data.amountClaimed is number && data.amountClaimed >= 0 && data.amountClaimed <= 50000000
+        && data.paymentOption in ['full', 'advance', 'inquiry']
+        && isOptString(data, 'upiIdUsed', 120)
+        && isOptString(data, 'utrNumber', 80)
+        && isOptString(data, 'screenshotDocId', 128)
+        && data.status in ['Payment Verification Pending', 'Payment Verified', 'Payment Rejected']
+        && isOptString(data, 'verifiedBy', 160)
+        && isOptString(data, 'rejectionReason', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookingLookup(data) {
+      return data.keys().hasAll([
+          'bookingId', 'customerDisplayName', 'serviceName', 'serviceCategory',
+          'bookingDate', 'guestCount', 'totalAmount', 'payableNowAmount',
+          'paymentStatus', 'bookingStatus', 'isTicketRequest', 'timeline',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookingId', 'customerDisplayName', 'serviceName', 'serviceCategory',
+          'packageName', 'bookingDate', 'endDate', 'guestCount', 'totalAmount',
+          'payableNowAmount', 'paymentStatus', 'bookingStatus', 'isTicketRequest',
+          'rejectionReason', 'timeline', 'createdAt', 'updatedAt'
+        ])
+        && isValidBookingId(data.bookingId)
+        && data.customerDisplayName is string && data.customerDisplayName.size() >= 2 && data.customerDisplayName.size() <= 120
+        && data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 120
+        && data.serviceCategory in ['adventure', 'spiritual', 'transport']
+        && isOptString(data, 'packageName', 120)
+        && data.bookingDate is string && data.bookingDate.size() == 10 && data.bookingDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isOptString(data, 'endDate', 10)
+        && data.guestCount is number && data.guestCount >= 1 && data.guestCount <= 200
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 50000000
+        && data.payableNowAmount is number && data.payableNowAmount >= 0 && data.payableNowAmount <= data.totalAmount
+        && data.paymentStatus in ['Payment Verification Pending', 'Payment Verified', 'Payment Rejected']
+        && data.bookingStatus in [
+          'Booking Submitted',
+          'Payment Verification Pending',
+          'Payment Verified',
+          'Booking Confirmed',
+          'Service Scheduled',
+          'Service Completed',
+          'Booking Rejected',
+          'Booking Cancelled'
+        ]
+        && data.isTicketRequest is bool
+        && isOptString(data, 'rejectionReason', 500)
+        && data.timeline is list && data.timeline.size() >= 1 && data.timeline.size() <= 15 && data.timeline[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOffer(data) {
+      return data.keys().hasAll([
+          'code', 'title', 'discountType', 'discountValue',
+          'minBookingAmount', 'applicableCategory', 'active', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'title', 'description', 'discountType', 'discountValue',
+          'minBookingAmount', 'applicableCategory', 'validUntil', 'active', 'updatedAt'
+        ])
+        && data.code is string && data.code.size() >= 3 && data.code.size() <= 30 && data.code.matches('^[A-Z0-9_\\-]{3,30}$')
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && isOptString(data, 'description', 500)
+        && data.discountType in ['percentage', 'flat']
+        && data.discountValue is number && data.discountValue >= 0 && data.discountValue <= 1000000
+        && data.minBookingAmount is number && data.minBookingAmount >= 0 && data.minBookingAmount <= 10000000
+        && data.applicableCategory in ['all', 'adventure', 'spiritual', 'transport']
+        && isOptString(data, 'validUntil', 10)
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGalleryPhoto(data) {
+      return data.keys().hasAll(['title', 'category', 'imageUrl', 'customerConsentConfirmed', 'sortOrder', 'createdAt'])
+        && data.keys().hasOnly(['title', 'category', 'imageUrl', 'caption', 'customerConsentConfirmed', 'sortOrder', 'createdAt'])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.category in ['rafting', 'bungee', 'camping', 'yatra', 'ganga_aarti', 'customer_experience']
+        && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 700000
+        && isOptString(data, 'caption', 300)
+        && data.customerConsentConfirmed is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 999
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStatusLog(data) {
+      return data.keys().hasAll(['bookingId', 'newStatus', 'actionType', 'actorEmail', 'createdAt'])
+        && data.keys().hasOnly(['bookingId', 'previousStatus', 'newStatus', 'actionType', 'actorEmail', 'note', 'createdAt'])
+        && isValidBookingId(data.bookingId)
+        && isOptString(data, 'previousStatus', 60)
+        && data.newStatus is string && data.newStatus.size() >= 2 && data.newStatus.size() <= 60
+        && data.actionType is string && data.actionType.size() >= 2 && data.actionType.size() <= 60
+        && data.actorEmail is string && data.actorEmail.size() >= 2 && data.actorEmail.size() <= 160
+        && isOptString(data, 'note', 500)
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // 3. COLLECTION RULES
+    // =========================================================================
+
+    // Startup connectivity check document
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Admin registry (Strictly restricted to verified admin emails)
+    match /admins/{adminId} {
+      allow get: if isAdmin() && isValidId(adminId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminId) && isValidAdminUser(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(adminId) && isValidAdminUser(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // Website settings (Public read for storefront, Admin-only write)
+    match /website_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(settingId) && isValidWebsiteSettings(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(settingId) && isValidWebsiteSettings(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Services catalog (Public read, Admin-only write)
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(serviceId) && isValidService(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(serviceId) && isValidService(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(serviceId);
+    }
+
+    // Service packages (Public read, Admin-only write)
+    match /packages/{packageId} {
+      allow get: if isValidId(packageId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(packageId) && isValidPackage(incoming()) && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/services/$(incoming().serviceId));
+      allow update: if isAdmin() && isValidId(packageId) && isValidPackage(incoming()) && incoming().updatedAt == request.time
+        && incoming().serviceId == existing().serviceId;
+      allow delete: if isAdmin() && isValidId(packageId);
+    }
+
+    // Offers (Public read, Admin-only write)
+    match /offers/{offerId} {
+      allow get: if isValidId(offerId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(offerId) && isValidOffer(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(offerId) && isValidOffer(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(offerId);
+    }
+
+    // Gallery (Public read, Admin-only write)
+    match /gallery/{photoId} {
+      allow get: if isValidId(photoId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(photoId) && isValidGalleryPhoto(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(photoId) && isValidGalleryPhoto(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(photoId);
+    }
+
+    // Bookings (Zero-login customer creation with strict initial states + Admin-only read/update)
+    match /bookings/{bookingId} {
+      allow get: if isAdmin() && isValidBookingId(bookingId);
+      allow list: if isAdmin();
+      allow create: if isValidBookingId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().bookingId == bookingId
+        && incoming().paymentStatus == 'Payment Verification Pending'
+        && incoming().bookingStatus in ['Booking Submitted', 'Payment Verification Pending']
+        && (!('adminNotes' in incoming()) || incoming().adminNotes == '')
+        && (!('rejectionReason' in incoming()) || incoming().rejectionReason == '')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/booking_lookups/$(incoming().lookupKey));
+      allow update: if isAdmin()
+        && isValidBookingId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().bookingId == existing().bookingId
+        && incoming().lookupKey == existing().lookupKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'paymentStatus', 'bookingStatus', 'adminNotes', 'rejectionReason', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // Participants subcollection (Master Gate: must link to existing/created booking; Admin read only)
+      match /participants/{participantId} {
+        allow get: if isAdmin() && isValidBookingId(bookingId) && isValidId(participantId);
+        allow list: if isAdmin() && isValidBookingId(bookingId);
+        allow create: if isValidBookingId(bookingId)
+          && isValidId(participantId)
+          && isValidParticipant(incoming(), bookingId)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/bookings/$(bookingId));
+        allow update, delete: if false;
+      }
+    }
+
+    // Restricted customer documents (ID proofs, driving licences, participant photos, payment screenshots)
+    match /private_documents/{docId} {
+      allow get: if isAdmin() && isValidId(docId);
+      allow list: if isAdmin();
+      allow create: if isValidId(docId)
+        && isValidPrivateDocument(incoming())
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId));
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // Payments (Customer submits pending record atomically with booking; Admin verifies/rejects)
+    match /payments/{paymentId} {
+      allow get: if isAdmin() && isValidId(paymentId);
+      allow list: if isAdmin();
+      allow create: if isValidId(paymentId)
+        && isValidPaymentRecord(incoming())
+        && incoming().status == 'Payment Verification Pending'
+        && !('verifiedBy' in incoming())
+        && (!('rejectionReason' in incoming()) || incoming().rejectionReason == '')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId));
+      allow update: if isAdmin()
+        && isValidId(paymentId)
+        && isValidPaymentRecord(incoming())
+        && incoming().bookingId == existing().bookingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'verifiedBy', 'rejectionReason', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Booking Lookup (SHA-256 keyed, NO listing, PII-minimized tracking)
+    match /booking_lookups/{lookupKey} {
+      allow get: if isValidLookupKey(lookupKey);
+      allow list: if false;
+      allow create: if isValidLookupKey(lookupKey)
+        && isValidBookingLookup(incoming())
+        && incoming().paymentStatus == 'Payment Verification Pending'
+        && incoming().bookingStatus in ['Booking Submitted', 'Payment Verification Pending']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId));
+      allow update: if isAdmin()
+        && isValidLookupKey(lookupKey)
+        && isValidBookingLookup(incoming())
+        && incoming().bookingId == existing().bookingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'paymentStatus', 'bookingStatus', 'rejectionReason', 'timeline', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Booking Status & Admin Audit Logs (Append-only, Admin read only)
+    match /booking_status_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isValidStatusLog(incoming())
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().actionType == 'booking_submitted'
+            && incoming().actorEmail == 'customer'
+            && incoming().newStatus in ['Booking Submitted', 'Payment Verification Pending']
+            && existsAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId))
+          )
+        );
+      allow update, delete: if false;
+    }
+  }
+}
