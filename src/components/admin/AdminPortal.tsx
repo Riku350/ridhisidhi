@@ -712,7 +712,7 @@ export function AdminPortal({
                     {
                       tab: 'videos' as AdminTab,
                       title: '24/7 Video Management',
-                      desc: `Upload up to 200 MB MP4/WEBM looping backgrounds`,
+                      desc: `Upload MP4/WEBM looping backgrounds (Max 20 MB per file)`,
                       icon: Film,
                     },
                     {

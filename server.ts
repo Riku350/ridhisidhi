@@ -114,8 +114,9 @@ async function startServer() {
     res.json({ ok: true, service: 'riddhi-siddhi-yatra-club' });
   });
 
-  // Backend upload security gate: validates file size (20 MB docs/images, 200 MB admin videos),
+  // Backend upload security gate: enforces strict 20 MB max per file across ALL sections,
   // filename extensions, MIME allowlist, and binary magic bytes to block executables/scripts/spoofed files.
+  const MAX_FILE_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB max per file
   const BLOCKED_EXTENSIONS = new Set([
     '.exe', '.msi', '.bat', '.cmd', '.sh', '.ps1', '.js', '.mjs', '.cjs',
     '.html', '.htm', '.svg', '.php', '.py', '.rb', '.jar', '.apk', '.dll',
@@ -155,8 +156,7 @@ async function startServer() {
         return;
       }
 
-      const maxBytes = purpose === 'admin_video' ? 200 * 1024 * 1024 : 20 * 1024 * 1024;
-      const maxLabel = purpose === 'admin_video' ? '200 MB' : '20 MB';
+      const maxBytes = MAX_FILE_UPLOAD_BYTES;
       if (sizeBytes <= 0) {
         res.status(400).json({ valid: false, error: 'Selected file appears to be empty.' });
         return;
@@ -164,7 +164,8 @@ async function startServer() {
       if (sizeBytes > maxBytes) {
         res.status(400).json({
           valid: false,
-          error: `File exceeds the maximum allowed size of ${maxLabel}.`,
+          code: 'file-size-exceeded',
+          error: 'Maximum file size allowed: 20 MB per file.',
         });
         return;
       }
@@ -1046,6 +1047,538 @@ async function startServer() {
 
     const lookupKey = computeLookupKey(bookingId, mobile);
     res.json({ bookingId, lookupKey });
+  });
+
+  // ===========================================================================
+  // FIREBASE STORAGE BUCKET DIAGNOSTICS & SECURE ADMIN VIDEO UPLOAD / STREAMING
+  // ===========================================================================
+  const AUTHORIZED_ADMIN_EMAILS = new Set([
+    'godrikuop@gmail.com',
+    'riddhisiddhiyatraclub@gmail.com',
+  ]);
+
+  interface FirebaseAppletConfig {
+    projectId?: string;
+    storageBucket?: string;
+  }
+
+  function loadFirebaseConfig(): FirebaseAppletConfig {
+    try {
+      const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+      const raw = fs.readFileSync(cfgPath, 'utf8');
+      return JSON.parse(raw) as FirebaseAppletConfig;
+    } catch {
+      return {};
+    }
+  }
+
+  const firebaseCfg = loadFirebaseConfig();
+  const FIREBASE_PROJECT_ID = firebaseCfg.projectId || '';
+  const FIREBASE_STORAGE_BUCKET = firebaseCfg.storageBucket || '';
+
+  // Cached Firebase Storage bucket status check (real GCS HTTP probe, never invented bucket name)
+  let storageStatusCache: {
+    checkedAt: number;
+    projectId: string;
+    storageBucket: string;
+    firebaseBucketExists: boolean;
+    httpStatus: number;
+    message: string;
+  } | null = null;
+
+  async function probeFirebaseStorageBucket(force = false) {
+    const now = Date.now();
+    if (!force && storageStatusCache && now - storageStatusCache.checkedAt < 60_000) {
+      return storageStatusCache;
+    }
+
+    if (!FIREBASE_STORAGE_BUCKET) {
+      storageStatusCache = {
+        checkedAt: now,
+        projectId: FIREBASE_PROJECT_ID,
+        storageBucket: '',
+        firebaseBucketExists: false,
+        httpStatus: 0,
+        message: 'No storageBucket is configured in firebase-applet-config.json.',
+      };
+      return storageStatusCache;
+    }
+
+    try {
+      const probeUrl = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(FIREBASE_STORAGE_BUCKET)}`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 6000);
+      const res = await fetch(probeUrl, { method: 'GET', signal: controller.signal });
+      clearTimeout(timeout);
+
+      // HTTP 404 specifically means the GCS bucket does not exist in this project.
+      // HTTP 200 / 401 / 403 confirms the bucket exists and is reachable.
+      const exists = res.status !== 404;
+      storageStatusCache = {
+        checkedAt: now,
+        projectId: FIREBASE_PROJECT_ID,
+        storageBucket: FIREBASE_STORAGE_BUCKET,
+        firebaseBucketExists: exists,
+        httpStatus: res.status,
+        message: exists
+          ? `Firebase Storage bucket (${FIREBASE_STORAGE_BUCKET}) is active and reachable.`
+          : `Firebase Storage bucket (${FIREBASE_STORAGE_BUCKET}) has not been provisioned yet in Firebase project ${FIREBASE_PROJECT_ID} (HTTP 404).`,
+      };
+      return storageStatusCache;
+    } catch {
+      storageStatusCache = {
+        checkedAt: now,
+        projectId: FIREBASE_PROJECT_ID,
+        storageBucket: FIREBASE_STORAGE_BUCKET,
+        firebaseBucketExists: false,
+        httpStatus: 0,
+        message: `Could not reach Firebase Storage endpoint for ${FIREBASE_STORAGE_BUCKET}.`,
+      };
+      return storageStatusCache;
+    }
+  }
+
+  app.get('/api/storage/status', async (req, res) => {
+    const force = req.query.refresh === '1';
+    const status = await probeFirebaseStorageBucket(force);
+    res.json(status);
+  });
+
+  // Cryptographic Firebase Auth ID Token Verification using Google's official public X.509 certs
+  let googleCertsCache: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+  async function getGoogleSecureTokenCerts(): Promise<Record<string, string>> {
+    const now = Date.now();
+    if (googleCertsCache && googleCertsCache.expiresAt > now) {
+      return googleCertsCache.certs;
+    }
+    const certRes = await fetch(
+      'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+    );
+    if (!certRes.ok) {
+      throw new Error('Unable to load Firebase Auth verification certificates.');
+    }
+    const cacheControl = certRes.headers.get('cache-control') || '';
+    const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+    const ttlMs = maxAgeMatch ? Math.min(3600, Math.max(60, Number(maxAgeMatch[1]))) * 1000 : 300_000;
+    const certs = (await certRes.json()) as Record<string, string>;
+    googleCertsCache = { certs, expiresAt: now + ttlMs };
+    return certs;
+  }
+
+  function decodeBase64Url(str: string): Buffer {
+    const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (str.length % 4)) % 4);
+    return Buffer.from(padded, 'base64');
+  }
+
+  async function verifyAuthorizedAdminRequest(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const authHeader = req.headers.authorization || '';
+      if (!authHeader.startsWith('Bearer ')) {
+        res.status(401).json({
+          code: 'storage/unauthenticated',
+          error: 'Admin sign-in is required to upload or manage homepage videos.',
+        });
+        return;
+      }
+
+      const idToken = authHeader.slice(7).trim();
+      const parts = idToken.split('.');
+      if (parts.length !== 3) {
+        res.status(401).json({
+          code: 'storage/unauthenticated',
+          error: 'Invalid authentication token. Please sign in again.',
+        });
+        return;
+      }
+
+      const header = JSON.parse(decodeBase64Url(parts[0]).toString('utf8')) as {
+        alg?: string;
+        kid?: string;
+      };
+      const payload = JSON.parse(decodeBase64Url(parts[1]).toString('utf8')) as {
+        aud?: string;
+        iss?: string;
+        sub?: string;
+        exp?: number;
+        iat?: number;
+        email?: string;
+        email_verified?: boolean;
+      };
+
+      if (header.alg !== 'RS256' || !header.kid) {
+        res.status(401).json({
+          code: 'storage/unauthenticated',
+          error: 'Unsupported authentication token signature.',
+        });
+        return;
+      }
+
+      const certs = await getGoogleSecureTokenCerts();
+      const certPem = certs[header.kid];
+      if (!certPem) {
+        res.status(401).json({
+          code: 'storage/unauthenticated',
+          error: 'Authentication signing key expired. Please refresh and sign in again.',
+        });
+        return;
+      }
+
+      const verifier = crypto.createVerify('RSA-SHA256');
+      verifier.update(`${parts[0]}.${parts[1]}`);
+      verifier.end();
+      const sigValid = verifier.verify(certPem, decodeBase64Url(parts[2]));
+      if (!sigValid) {
+        res.status(401).json({
+          code: 'storage/unauthenticated',
+          error: 'Authentication signature verification failed.',
+        });
+        return;
+      }
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const expectedIssuer = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
+      if (
+        !FIREBASE_PROJECT_ID ||
+        payload.aud !== FIREBASE_PROJECT_ID ||
+        payload.iss !== expectedIssuer ||
+        !payload.sub ||
+        typeof payload.exp !== 'number' ||
+        payload.exp <= nowSec ||
+        typeof payload.iat !== 'number' ||
+        payload.iat > nowSec + 300
+      ) {
+        res.status(401).json({
+          code: 'storage/unauthenticated',
+          error: 'Admin session has expired. Please sign in again.',
+        });
+        return;
+      }
+
+      const email = typeof payload.email === 'string' ? payload.email.toLowerCase() : '';
+      if (!payload.email_verified || !AUTHORIZED_ADMIN_EMAILS.has(email)) {
+        res.status(403).json({
+          code: 'storage/unauthorized',
+          error: 'Only authorized Riddhi Siddhi Yatra Club administrators can upload or delete homepage videos.',
+        });
+        return;
+      }
+
+      next();
+    } catch {
+      res.status(401).json({
+        code: 'storage/unauthenticated',
+        error: 'Unable to verify admin authentication. Please sign in again.',
+      });
+    }
+  }
+
+  // Confined server video directory (strict path.resolve + path.sep boundary check)
+  const VIDEO_UPLOAD_DIR = path.resolve(__dirname, 'uploads', 'videos');
+  const VIDEO_TMP_DIR = path.resolve(VIDEO_UPLOAD_DIR, '.tmp');
+  fs.mkdirSync(VIDEO_TMP_DIR, { recursive: true });
+
+  function resolveConfinedFile(baseDir: string, fileName: string): string | null {
+    if (!/^[a-zA-Z0-9._-]{1,120}$/.test(fileName)) return null;
+    const resolved = path.resolve(baseDir, fileName);
+    if (!resolved.startsWith(baseDir + path.sep)) return null;
+    return resolved;
+  }
+
+  function isValidVideoMagicBytes(bytes: Buffer, mimeType: string): boolean {
+    const asciiHead = bytes.toString('utf8', 0, Math.min(bytes.length, 32)).trimStart().toLowerCase();
+    if (
+      (bytes.length >= 2 && bytes[0] === 0x4d && bytes[1] === 0x5a) ||
+      (bytes.length >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46) ||
+      asciiHead.startsWith('#!') ||
+      asciiHead.startsWith('<html') ||
+      asciiHead.startsWith('<!doctype') ||
+      asciiHead.startsWith('<script') ||
+      asciiHead.startsWith('<svg') ||
+      asciiHead.startsWith('<?php')
+    ) {
+      return false;
+    }
+    if (mimeType === 'video/mp4') {
+      return bytes.length >= 8 && bytes.toString('ascii', 4, 8) === 'ftyp';
+    }
+    if (mimeType === 'video/webm') {
+      return (
+        bytes.length >= 4 &&
+        bytes[0] === 0x1a &&
+        bytes[1] === 0x45 &&
+        bytes[2] === 0xdf &&
+        bytes[3] === 0xa3
+      );
+    }
+    return false;
+  }
+
+  interface VideoUploadSession {
+    sessionId: string;
+    tmpPath: string;
+    finalName: string;
+    mimeType: 'video/mp4' | 'video/webm';
+    totalBytes: number;
+    receivedBytes: number;
+    expiresAt: number;
+  }
+
+  const videoUploadSessions = new Map<string, VideoUploadSession>();
+  const videoSessionCleanup = setInterval(() => {
+    const now = Date.now();
+    for (const [id, session] of videoUploadSessions.entries()) {
+      if (session.expiresAt <= now) {
+        videoUploadSessions.delete(id);
+        fs.promises.unlink(session.tmpPath).catch(() => {});
+      }
+    }
+  }, 5 * 60 * 1000);
+  videoSessionCleanup.unref();
+
+  const videoUploadRateLimit = createRateLimiter(15 * 60 * 1000, 120);
+
+  // 1. Initialize resumable chunked admin video upload (max 20 MB, MP4/WEBM only)
+  app.post('/api/admin/videos/upload/init', videoUploadRateLimit, verifyAuthorizedAdminRequest, async (req, res) => {
+    try {
+      const body = req.body;
+      const fileName = isSafeString(body?.fileName, 180) ? body.fileName.trim() : '';
+      const mimeType = isSafeString(body?.mimeType, 40) ? body.mimeType.trim().toLowerCase() : '';
+      const sizeBytes = typeof body?.sizeBytes === 'number' && Number.isInteger(body.sizeBytes) ? body.sizeBytes : -1;
+      const headerBase64 = isSafeString(body?.headerBase64, 256) ? body.headerBase64.trim() : '';
+
+      if (!fileName) {
+        res.status(400).json({ code: 'invalid-file', error: 'Video file name is required.' });
+        return;
+      }
+      if (mimeType !== 'video/mp4' && mimeType !== 'video/webm') {
+        res.status(400).json({
+          code: 'invalid-file-type',
+          error: 'Unsupported video format. Please select a valid MP4 or WEBM video file.',
+        });
+        return;
+      }
+      if (sizeBytes <= 0) {
+        res.status(400).json({ code: 'invalid-file', error: 'Selected video file is empty.' });
+        return;
+      }
+      if (sizeBytes > MAX_FILE_UPLOAD_BYTES) {
+        res.status(413).json({
+          code: 'file-size-exceeded',
+          error: 'Maximum file size allowed: 20 MB per file.',
+        });
+        return;
+      }
+      if (!headerBase64 || !isValidVideoMagicBytes(Buffer.from(headerBase64, 'base64'), mimeType)) {
+        res.status(400).json({
+          code: 'invalid-file-type',
+          error: 'File content does not match a valid MP4 or WEBM video signature.',
+        });
+        return;
+      }
+
+      const ext = mimeType === 'video/webm' ? '.webm' : '.mp4';
+      const safeStem = fileName
+        .replace(/\.[^.]+$/, '')
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .slice(0, 56) || 'hero_video';
+      const sessionId = `vs_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+      const finalName = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${safeStem}${ext}`;
+      const tmpPath = resolveConfinedFile(VIDEO_TMP_DIR, `${sessionId}.part`);
+      if (!tmpPath || !resolveConfinedFile(VIDEO_UPLOAD_DIR, finalName)) {
+        res.status(400).json({ code: 'invalid-file', error: 'Invalid video file name.' });
+        return;
+      }
+
+      await fs.promises.writeFile(tmpPath, Buffer.alloc(0));
+      videoUploadSessions.set(sessionId, {
+        sessionId,
+        tmpPath,
+        finalName,
+        mimeType,
+        totalBytes: sizeBytes,
+        receivedBytes: 0,
+        expiresAt: Date.now() + 30 * 60 * 1000,
+      });
+
+      res.json({ sessionId, maxChunkBytes: 1024 * 1024, totalBytes: sizeBytes });
+    } catch {
+      res.status(500).json({ code: 'storage/unknown', error: 'Unable to initialize video upload.' });
+    }
+  });
+
+  // 2. Append binary chunk (supports pause/resume/cancel cleanly)
+  app.put(
+    '/api/admin/videos/upload/:sessionId/chunk',
+    verifyAuthorizedAdminRequest,
+    express.raw({ type: 'application/octet-stream', limit: '2mb' }),
+    async (req, res) => {
+      try {
+        const sessionId = req.params.sessionId;
+        const session = videoUploadSessions.get(sessionId);
+        if (!session) {
+          res.status(404).json({ code: 'storage/canceled', error: 'Upload session not found or canceled.' });
+          return;
+        }
+        const chunk = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (chunk.length === 0) {
+          res.status(400).json({ code: 'invalid-chunk', error: 'Empty upload chunk received.' });
+          return;
+        }
+        const offsetHeader = Number(req.headers['x-upload-offset']);
+        if (Number.isFinite(offsetHeader) && offsetHeader !== session.receivedBytes) {
+          res.status(409).json({
+            code: 'offset-mismatch',
+            expectedOffset: session.receivedBytes,
+            error: 'Upload chunk offset mismatch. Please retry.',
+          });
+          return;
+        }
+        if (session.receivedBytes + chunk.length > session.totalBytes || session.receivedBytes + chunk.length > MAX_FILE_UPLOAD_BYTES) {
+          res.status(413).json({
+            code: 'file-size-exceeded',
+            error: 'Maximum file size allowed: 20 MB per file.',
+          });
+          return;
+        }
+
+        await fs.promises.appendFile(session.tmpPath, chunk);
+        session.receivedBytes += chunk.length;
+        session.expiresAt = Date.now() + 30 * 60 * 1000;
+
+        res.json({
+          sessionId,
+          receivedBytes: session.receivedBytes,
+          totalBytes: session.totalBytes,
+        });
+      } catch {
+        res.status(500).json({ code: 'storage/unknown', error: 'Failed to store video upload chunk.' });
+      }
+    }
+  );
+
+  // 3. Finalize upload: verify size & magic bytes on disk and publish to streaming folder
+  app.post('/api/admin/videos/upload/:sessionId/complete', verifyAuthorizedAdminRequest, async (req, res) => {
+    const sessionId = req.params.sessionId;
+    const session = videoUploadSessions.get(sessionId);
+    if (!session) {
+      res.status(404).json({ code: 'storage/canceled', error: 'Upload session not found or already completed.' });
+      return;
+    }
+
+    try {
+      const stat = await fs.promises.stat(session.tmpPath);
+      if (stat.size !== session.totalBytes || stat.size > MAX_FILE_UPLOAD_BYTES) {
+        videoUploadSessions.delete(sessionId);
+        await fs.promises.unlink(session.tmpPath).catch(() => {});
+        res.status(400).json({
+          code: 'storage/server-file-wrong-size',
+          error: 'Uploaded video size did not match expected file size. Please retry.',
+        });
+        return;
+      }
+
+      const fd = await fs.promises.open(session.tmpPath, 'r');
+      const headBuf = Buffer.alloc(32);
+      await fd.read(headBuf, 0, 32, 0);
+      await fd.close();
+
+      if (!isValidVideoMagicBytes(headBuf, session.mimeType)) {
+        videoUploadSessions.delete(sessionId);
+        await fs.promises.unlink(session.tmpPath).catch(() => {});
+        res.status(400).json({
+          code: 'invalid-file-type',
+          error: 'Uploaded file failed video signature verification.',
+        });
+        return;
+      }
+
+      const finalPath = resolveConfinedFile(VIDEO_UPLOAD_DIR, session.finalName);
+      if (!finalPath) {
+        throw new Error('Invalid destination path');
+      }
+
+      await fs.promises.rename(session.tmpPath, finalPath);
+      videoUploadSessions.delete(sessionId);
+
+      res.json({
+        downloadUrl: `/api/media/videos/${encodeURIComponent(session.finalName)}`,
+        storagePath: `server-videos/${session.finalName}`,
+        mimeType: session.mimeType,
+        sizeBytes: stat.size,
+      });
+    } catch {
+      videoUploadSessions.delete(sessionId);
+      await fs.promises.unlink(session.tmpPath).catch(() => {});
+      res.status(500).json({ code: 'storage/unknown', error: 'Failed to finalize uploaded video.' });
+    }
+  });
+
+  // 4. Cancel in-progress upload and delete temp file immediately
+  app.delete('/api/admin/videos/upload/:sessionId', verifyAuthorizedAdminRequest, async (req, res) => {
+    const session = videoUploadSessions.get(req.params.sessionId);
+    if (session) {
+      videoUploadSessions.delete(req.params.sessionId);
+      await fs.promises.unlink(session.tmpPath).catch(() => {});
+    }
+    res.json({ canceled: true });
+  });
+
+  // 5. Admin-only delete for uploaded server video
+  app.delete('/api/admin/videos/:fileName', verifyAuthorizedAdminRequest, async (req, res) => {
+    const targetPath = resolveConfinedFile(VIDEO_UPLOAD_DIR, req.params.fileName);
+    if (!targetPath) {
+      res.status(400).json({ error: 'Invalid video file name.' });
+      return;
+    }
+    await fs.promises.unlink(targetPath).catch(() => {});
+    res.json({ deleted: true });
+  });
+
+  // 6. Public HTTP Byte-Range video streaming endpoint for homepage looping playback & admin previews
+  app.get('/api/media/videos/:fileName', async (req, res) => {
+    const targetPath = resolveConfinedFile(VIDEO_UPLOAD_DIR, req.params.fileName);
+    if (!targetPath) {
+      res.status(400).json({ error: 'Invalid video identifier.' });
+      return;
+    }
+    try {
+      const stat = await fs.promises.stat(targetPath);
+      const totalSize = stat.size;
+      const contentType = req.params.fileName.toLowerCase().endsWith('.webm')
+        ? 'video/webm'
+        : 'video/mp4';
+
+      const rangeHeader = req.headers.range;
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=31536000');
+      res.setHeader('Content-Type', contentType);
+
+      if (rangeHeader && rangeHeader.startsWith('bytes=')) {
+        const [startStr, endStr] = rangeHeader.replace(/^bytes=/, '').split('-');
+        const start = Math.max(0, parseInt(startStr, 10) || 0);
+        const end = endStr ? Math.min(totalSize - 1, parseInt(endStr, 10)) : totalSize - 1;
+        if (start >= totalSize || end < start) {
+          res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+          return;
+        }
+        const chunkSize = end - start + 1;
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+        res.setHeader('Content-Length', String(chunkSize));
+        fs.createReadStream(targetPath, { start, end }).pipe(res);
+      } else {
+        res.status(200);
+        res.setHeader('Content-Length', String(totalSize));
+        fs.createReadStream(targetPath).pipe(res);
+      }
+    } catch {
+      res.status(404).json({ error: 'Requested video was not found.' });
+    }
   });
 
   // Catch-all JSON 404 for unknown /api/* paths so API clients never receive HTML pages

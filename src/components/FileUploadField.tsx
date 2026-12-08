@@ -92,7 +92,7 @@ export const FileUploadField: React.FC<FileUploadFieldProps> = ({
           {required && <span className="ml-0.5 text-rose-600">*</span>}
         </label>
         <span className="rounded bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-semibold text-[#0B2545]">
-          Max {maxSizeMb} MB • JPG, PNG, WEBP, PDF
+          Max {maxSizeMb} MB per file • JPG, PNG, WEBP, PDF
         </span>
       </div>
 
@@ -131,7 +131,7 @@ export const FileUploadField: React.FC<FileUploadFieldProps> = ({
               <div>
                 <p className="text-sm font-bold text-[#0B2545]">Tap to select file</p>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  {helperText || `Supports JPG, JPEG, PNG, WEBP, PDF up to ${maxSizeMb} MB`}
+                  {helperText || `Maximum file size allowed: ${maxSizeMb} MB per file. (JPG, JPEG, PNG, WEBP, PDF)`}
                 </p>
               </div>
             </>

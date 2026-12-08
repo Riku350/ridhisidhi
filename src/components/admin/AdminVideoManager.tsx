@@ -1,15 +1,19 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  Cloud,
+  ExternalLink,
   Eye,
   EyeOff,
   Film,
   Loader2,
+  Pause,
   Play,
   RefreshCw,
+  ShieldCheck,
   Star,
   Trash2,
   Upload,
@@ -23,9 +27,16 @@ import {
   adminSetPrimaryHeroVideo,
 } from '../../lib/firestoreService';
 import {
+  FIREBASE_PROJECT_ID,
+  FIREBASE_STORAGE_BUCKET,
   deleteStorageObjectBestEffort,
+  fetchStorageBucketStatus,
+  formatStorageUploadError,
   formatUserFriendlyError,
   uploadPublicVideoWithProgress,
+  type StorageBucketStatus,
+  type VideoUploadController,
+  type VideoUploadProgressInfo,
 } from '../../lib/firebase';
 import {
   formatFileSize,
@@ -43,15 +54,23 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
   const { notify } = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
-  const cancelUploadRef = useRef<(() => void) | null>(null);
+  const uploadControllerRef = useRef<VideoUploadController | null>(null);
+
+  const [storageStatus, setStorageStatus] = useState<StorageBucketStatus | null>(null);
+  const [checkingStorage, setCheckingStorage] = useState(false);
 
   const [title, setTitle] = useState('');
   const [displayDurationSeconds, setDisplayDurationSeconds] = useState('0');
   const [activeOnUpload, setActiveOnUpload] = useState(true);
   const [primaryOnUpload, setPrimaryOnUpload] = useState(videos.length === 0);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [bytesTransferred, setBytesTransferred] = useState(0);
+  const [totalBytes, setTotalBytes] = useState(0);
+  const [uploadPaused, setUploadPaused] = useState(false);
+  const [uploadBackend, setUploadBackend] = useState<'firebase_storage' | 'server_storage' | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   const [replacingVideo, setReplacingVideo] = useState<HeroVideo | null>(null);
@@ -63,6 +82,55 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
 
   const sortedVideos = [...videos].sort((a, b) => (a.displayOrder ?? 99) - (b.displayOrder ?? 99));
   const activeCount = sortedVideos.filter((v) => v.active).length;
+
+  const checkStorageBucket = async (forceRefresh = false) => {
+    setCheckingStorage(true);
+    try {
+      const status = await fetchStorageBucketStatus(forceRefresh);
+      setStorageStatus(status);
+    } finally {
+      setCheckingStorage(false);
+    }
+  };
+
+  useEffect(() => {
+    void checkStorageBucket(false);
+  }, []);
+
+  const resetUploadProgressState = () => {
+    uploadControllerRef.current = null;
+    setUploadProgress(0);
+    setBytesTransferred(0);
+    setTotalBytes(0);
+    setUploadPaused(false);
+    setUploadBackend(null);
+  };
+
+  const applyProgressUpdate = (info: VideoUploadProgressInfo) => {
+    setUploadProgress(info.percent);
+    setBytesTransferred(info.bytesTransferred);
+    setTotalBytes(info.totalBytes);
+    setUploadPaused(info.state === 'paused');
+    setUploadBackend(info.backend);
+  };
+
+  const handleTogglePauseResume = () => {
+    const controller = uploadControllerRef.current;
+    if (!controller) return;
+    if (uploadPaused) {
+      controller.resume();
+      setUploadPaused(false);
+    } else {
+      controller.pause();
+      setUploadPaused(true);
+    }
+  };
+
+  const handleCancelActiveUpload = () => {
+    const controller = uploadControllerRef.current;
+    if (!controller) return;
+    controller.cancel();
+  };
 
   const handleSelectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -78,7 +146,7 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
       }
     } catch (err) {
       setSelectedFile(null);
-      setUploadError(formatUserFriendlyError(err, 'Invalid video file selected.'));
+      setUploadError(formatStorageUploadError(err));
     }
   };
 
@@ -87,7 +155,7 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
     setUploadError(null);
 
     if (!selectedFile) {
-      setUploadError('Please select an MP4 or WEBM video file (up to 200 MB).');
+      setUploadError('Please select an MP4 or WEBM video file. Maximum file size allowed: 20 MB per file.');
       return;
     }
     if (title.trim().length < 2) {
@@ -96,19 +164,24 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
     }
 
     setUploading(true);
-    setUploadProgress(5);
+    setUploadProgress(1);
+    setBytesTransferred(0);
+    setTotalBytes(selectedFile.size);
+    setUploadPaused(false);
+
     try {
       await validateFileClientAndServer(selectedFile, 'admin_video');
       const durationSeconds = await readVideoDurationSeconds(selectedFile);
 
-      const { downloadUrl, storagePath } = await uploadPublicVideoWithProgress(
+      const { downloadUrl, storagePath, backend } = await uploadPublicVideoWithProgress(
         selectedFile,
-        (pct) => setUploadProgress(pct),
-        (cancelFn) => {
-          cancelUploadRef.current = cancelFn;
+        applyProgressUpdate,
+        (controller) => {
+          uploadControllerRef.current = controller;
         }
       );
 
+      // Save ONLY metadata + URL in Firestore AFTER storage upload succeeds
       const parsedDisplayDuration = Math.max(0, Math.min(600, Number(displayDurationSeconds) || 0));
       const newVideoId = await adminSaveHeroVideo({
         title: title.trim(),
@@ -147,15 +220,19 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
       setSelectedFile(null);
       setPrimaryOnUpload(false);
       await onRefresh();
-      notify('Homepage background video uploaded and added to 24/7 loop!', 'success');
+      notify(
+        backend === 'firebase_storage'
+          ? 'Video uploaded to Firebase Storage and added to 24/7 homepage loop!'
+          : 'Video uploaded securely and added to 24/7 homepage loop!',
+        'success'
+      );
     } catch (err) {
-      const msg = formatUserFriendlyError(err, 'Video upload failed. Please try again.');
+      const msg = formatStorageUploadError(err);
       setUploadError(msg);
       notify(msg, 'error');
     } finally {
-      cancelUploadRef.current = null;
       setUploading(false);
-      setUploadProgress(0);
+      resetUploadProgressState();
     }
   };
 
@@ -167,16 +244,20 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
     if (!file || !target) return;
 
     setBusyId(target.id);
-    setUploadProgress(5);
+    setUploadProgress(1);
+    setBytesTransferred(0);
+    setTotalBytes(file.size);
+    setUploadPaused(false);
     setUploadError(null);
+
     try {
       await validateFileClientAndServer(file, 'admin_video');
       const durationSeconds = await readVideoDurationSeconds(file);
       const { downloadUrl, storagePath } = await uploadPublicVideoWithProgress(
         file,
-        (pct) => setUploadProgress(pct),
-        (cancelFn) => {
-          cancelUploadRef.current = cancelFn;
+        applyProgressUpdate,
+        (controller) => {
+          uploadControllerRef.current = controller;
         }
       );
 
@@ -197,13 +278,12 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
       await onRefresh();
       notify(`Replaced video for "${target.title}".`, 'success');
     } catch (err) {
-      const msg = formatUserFriendlyError(err, 'Could not replace video file.');
+      const msg = formatStorageUploadError(err);
       setUploadError(msg);
       notify(msg, 'error');
     } finally {
-      cancelUploadRef.current = null;
       setBusyId(null);
-      setUploadProgress(0);
+      resetUploadProgressState();
     }
   };
 
@@ -290,6 +370,9 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
     }
   };
 
+  const isAnyUploadActive = uploading || (Boolean(busyId) && uploadProgress > 0);
+  const firebaseConsoleStorageUrl = `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/storage`;
+
   return (
     <div className="space-y-6">
       {/* Header Status Strip */}
@@ -303,7 +386,7 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
               24/7 Looping Homepage Video System
             </h2>
             <p className="mt-1 max-w-2xl text-xs text-sky-100 sm:text-sm">
-              Upload MP4 or WEBM videos (up to 200 MB each) to Firebase Storage. Active videos auto-play muted in a seamless continuous loop with smooth crossfades and automatic Hero Banner fallback.
+              Upload MP4 or WEBM videos with resumable progress, pause/resume, and cancel controls. Maximum file size allowed: 20 MB per file. Active videos auto-play muted in a continuous loop with automatic Hero Banner fallback.
             </p>
           </div>
           <div className="rounded-2xl border border-white/15 bg-white/10 px-4 py-3 text-right">
@@ -318,19 +401,86 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
         </div>
       </div>
 
+      {/* Live Storage Bucket Health & Configuration Diagnostics */}
+      {storageStatus && (
+        <div
+          className={`rounded-2xl border p-4 ${
+            storageStatus.firebaseBucketExists
+              ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
+              : 'border-amber-200 bg-amber-50/80 text-amber-950'
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div
+                className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                  storageStatus.firebaseBucketExists
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-amber-500 text-white'
+                }`}
+              >
+                {storageStatus.firebaseBucketExists ? (
+                  <Cloud className="h-4 w-4" />
+                ) : (
+                  <ShieldCheck className="h-4 w-4" />
+                )}
+              </div>
+              <div className="space-y-1 text-xs">
+                <p className="font-bold">
+                  {storageStatus.firebaseBucketExists
+                    ? `Firebase Cloud Storage Connected (${storageStatus.storageBucket || FIREBASE_STORAGE_BUCKET})`
+                    : `Authorized App Video Storage Active — Firebase Bucket Not Enabled Yet (HTTP ${storageStatus.httpStatus || 404})`}
+                </p>
+                {storageStatus.firebaseBucketExists ? (
+                  <p className="text-emerald-800">
+                    Uploads stream directly to Firebase Cloud Storage using resumable uploads, and only video metadata + download URL are saved in Firestore.
+                  </p>
+                ) : (
+                  <p className="text-amber-900/90 leading-relaxed">
+                    Firebase bucket <span className="font-mono font-semibold">{storageStatus.storageBucket || FIREBASE_STORAGE_BUCKET}</span> returned 404 (not provisioned in Firebase Console yet), which previously caused <span className="font-mono font-semibold">storage/unknown</span>. Admin-authenticated resumable App Video Storage is automatically handling uploads, previews, and 24/7 homepage streaming right now. To switch to Firebase Cloud Storage anytime, enable Storage in Firebase Console and publish your <span className="font-mono">storage.rules</span>.
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {!storageStatus.firebaseBucketExists && FIREBASE_PROJECT_ID && (
+                <a
+                  href={firebaseConsoleStorageUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                >
+                  Enable in Firebase Console
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+              <button
+                type="button"
+                disabled={checkingStorage}
+                onClick={() => void checkStorageBucket(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-[#0B2545] hover:bg-slate-50 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${checkingStorage ? 'animate-spin' : ''}`} />
+                Re-check Storage
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Upload New Video Form */}
       <form
         noValidate
         onSubmit={(e) => void handleUploadNewVideo(e)}
         className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 space-y-4"
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-lg font-bold text-[#0B2545] flex items-center gap-2">
             <Upload className="h-5 w-5 text-[#D99B16]" />
             Upload New Background Video
           </h3>
           <span className="rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-[11px] font-bold text-[#0B2545]">
-            MP4 / WEBM • Max 200 MB
+            MP4 / WEBM • Maximum file size allowed: 20 MB per file.
           </span>
         </div>
 
@@ -372,7 +522,9 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
                     {selectedFile ? selectedFile.name : 'Choose MP4 or WEBM video'}
                   </p>
                   <p className="text-[11px] text-slate-500">
-                    {selectedFile ? formatFileSize(selectedFile.size) : 'Up to 200 MB • Stored in Firebase Storage'}
+                    {selectedFile
+                      ? `${formatFileSize(selectedFile.size)} • Ready to upload`
+                      : 'Maximum file size allowed: 20 MB per file.'}
                   </p>
                 </div>
               </div>
@@ -437,16 +589,35 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
             </label>
           </div>
 
-          <div className="flex items-center gap-2">
-            {uploading && cancelUploadRef.current && (
-              <button
-                type="button"
-                onClick={() => cancelUploadRef.current?.()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
-              >
-                <X className="h-4 w-4" />
-                Cancel
-              </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isAnyUploadActive && uploadControllerRef.current && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleTogglePauseResume}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                >
+                  {uploadPaused ? (
+                    <>
+                      <Play className="h-4 w-4" />
+                      Resume
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="h-4 w-4" />
+                      Pause
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCancelActiveUpload}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                >
+                  <X className="h-4 w-4" />
+                  Cancel
+                </button>
+              </>
             )}
             <button
               type="submit"
@@ -455,8 +626,8 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
             >
               {uploading ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin text-[#F5B700]" />
-                  Uploading {uploadProgress}%
+                  <Loader2 className={`h-4 w-4 text-[#F5B700] ${uploadPaused ? '' : 'animate-spin'}`} />
+                  {uploadPaused ? `Paused (${uploadProgress}%)` : `Uploading ${uploadProgress}%`}
                 </>
               ) : (
                 <>
@@ -468,17 +639,32 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
           </div>
         </div>
 
-        {(uploading || (busyId && uploadProgress > 0)) && (
-          <div className="space-y-1.5">
+        {isAnyUploadActive && (
+          <div className="space-y-2 rounded-2xl border border-slate-200 bg-[#F8FBFF] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#0B2545]">
+              <span>
+                {uploadPaused
+                  ? 'Upload paused — click Resume to continue'
+                  : uploadBackend === 'firebase_storage'
+                    ? 'Uploading to Firebase Cloud Storage...'
+                    : 'Uploading via Authorized Resumable Storage...'}
+              </span>
+              <span>
+                {totalBytes > 0
+                  ? `${formatFileSize(bytesTransferred)} / ${formatFileSize(totalBytes)} — ${uploadProgress}%`
+                  : `${uploadProgress}%`}
+              </span>
+            </div>
             <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#0B2545] via-[#1C4D8C] to-[#F5B700] transition-all duration-200"
-                style={{ width: `${Math.max(5, uploadProgress)}%` }}
+                className={`h-full rounded-full transition-all duration-200 ${
+                  uploadPaused
+                    ? 'bg-amber-500'
+                    : 'bg-gradient-to-r from-[#0B2545] via-[#1C4D8C] to-[#F5B700]'
+                }`}
+                style={{ width: `${Math.max(4, uploadProgress)}%` }}
               />
             </div>
-            <p className="text-right text-xs font-bold text-[#0B2545]">
-              Uploading to Firebase Storage... {uploadProgress}%
-            </p>
           </div>
         )}
 
@@ -492,7 +678,7 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
 
       {/* Playlist Management Grid */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-lg font-bold text-[#0B2545]">
             Homepage Video Playlist ({sortedVideos.length})
           </h3>
@@ -508,7 +694,7 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({ videos, on
               No homepage videos uploaded yet
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Your homepage currently displays the Adaptive Hero Banner image. Upload one or more MP4/WEBM clips above to enable 24/7 looping video backgrounds.
+              Your homepage currently displays the Adaptive Hero Banner image. Upload one or more MP4/WEBM clips (max 20 MB each) above to enable 24/7 looping video backgrounds.
             </p>
           </div>
         ) : (

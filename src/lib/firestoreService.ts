@@ -965,7 +965,7 @@ export async function adminSaveHeroVideo(
     videoUrl: video.videoUrl.trim().slice(0, 2000),
     storagePath: video.storagePath.trim().slice(0, 300),
     mimeType: video.mimeType === 'video/webm' ? 'video/webm' : 'video/mp4',
-    sizeBytes: Math.max(1, Math.min(209715200, Math.round(Number(video.sizeBytes) || 1))),
+    sizeBytes: Math.max(1, Math.min(20971520, Math.round(Number(video.sizeBytes) || 1))),
     durationSeconds: Math.max(0, Math.min(3600, Math.round(Number(video.durationSeconds) || 0))),
     displayDurationSeconds: Math.max(
       0,

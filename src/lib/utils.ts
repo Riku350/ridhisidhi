@@ -29,8 +29,8 @@ export const ALLOWED_VIDEO_MIME_TYPES = [
   'video/webm',
 ] as const;
 
-export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB max per file (documents & images)
-export const MAX_VIDEO_UPLOAD_BYTES = 200 * 1024 * 1024; // 200 MB max per admin homepage video
+export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB max per file across all sections
+export const MAX_VIDEO_UPLOAD_BYTES = MAX_UPLOAD_BYTES; // 20 MB max per admin homepage video
 
 const BLOCKED_CLIENT_EXTENSIONS = new Set([
   '.exe', '.msi', '.bat', '.cmd', '.sh', '.ps1', '.js', '.mjs', '.cjs',
@@ -57,7 +57,7 @@ export async function readFileHeaderBase64(file: File, byteCount = 32): Promise<
 }
 
 /**
- * Validates file extension, MIME type, size limit (20 MB docs/images, 200 MB admin videos),
+ * Validates file extension, MIME type, strict 20 MB max file size limit across all sections,
  * and verifies magic bytes with the backend `/api/uploads/validate` security gate.
  */
 export async function validateFileClientAndServer(
@@ -71,13 +71,14 @@ export async function validateFileClientAndServer(
     throw new Error('Executable, script, and HTML files are blocked for security.');
   }
 
-  const maxBytes = purpose === 'admin_video' ? MAX_VIDEO_UPLOAD_BYTES : MAX_UPLOAD_BYTES;
-  const maxLabel = purpose === 'admin_video' ? '200 MB' : '20 MB';
+  const maxBytes = MAX_UPLOAD_BYTES;
   if (file.size <= 0) {
     throw new Error('Selected file is empty. Please choose a valid file.');
   }
   if (file.size > maxBytes) {
-    throw new Error(`File size (${formatFileSize(file.size)}) exceeds the ${maxLabel} maximum limit.`);
+    throw new Error(
+      `Selected file is ${formatFileSize(file.size)}. Maximum file size allowed: 20 MB per file.`
+    );
   }
 
   const allowedTypes: readonly string[] =

@@ -927,14 +927,14 @@
     },
     "HeroVideo": {
       "title": "HeroVideo",
-      "description": "Homepage looping background video metadata (raw video file stored in Firebase Storage up to 200 MB)",
+      "description": "Homepage looping background video metadata (raw video file stored in Storage up to 20 MB)",
       "type": "object",
       "properties": {
         "title": { "type": "string", "minLength": 2, "maxLength": 120 },
         "videoUrl": { "type": "string", "maxLength": 2000 },
         "storagePath": { "type": "string", "maxLength": 300 },
         "mimeType": { "type": "string", "enum": ["video/mp4", "video/webm"] },
-        "sizeBytes": { "type": "number", "minimum": 1, "maximum": 209715200 },
+        "sizeBytes": { "type": "number", "minimum": 1, "maximum": 20971520 },
         "durationSeconds": { "type": "number", "minimum": 0, "maximum": 3600 },
         "displayDurationSeconds": { "type": "number", "minimum": 0, "maximum": 600 },
         "displayOrder": { "type": "number", "minimum": 0, "maximum": 999 },

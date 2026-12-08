@@ -156,7 +156,7 @@ service cloud.firestore {
         && data.videoUrl is string && data.videoUrl.size() >= 1 && data.videoUrl.size() <= 2000
         && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 300
         && data.mimeType in ['video/mp4', 'video/webm']
-        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 209715200
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 20971520
         && data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 3600
         && data.displayDurationSeconds is number && data.displayDurationSeconds >= 0 && data.displayDurationSeconds <= 600
         && data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 999

@@ -19,12 +19,24 @@ service firebase.storage {
         );
     }
 
-    // Default deny
+    function isAllowedAdminImageUpload() {
+      return request.resource.size > 0
+        && request.resource.size <= 20 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    function isAllowedAdminVideoUpload() {
+      return request.resource.size > 0
+        && request.resource.size <= 20 * 1024 * 1024
+        && request.resource.contentType.matches('video/(mp4|webm)');
+    }
+
+    // Default deny all other paths
     match /{allPaths=**} {
       allow read, write: if false;
     }
 
-    // Private customer documents: Write-only for booking upload (up to 20 MB), strictly Admin-only read/delete
+    // Private customer documents: Write-only for booking upload (max 20 MB), strictly Admin-only read/delete
     match /private-documents/{bookingId}/{fileName} {
       allow read, delete: if isVerifiedAdmin();
       allow create: if isAllowedCustomerUpload()
@@ -32,22 +44,18 @@ service firebase.storage {
       allow update: if false;
     }
 
-    // Public website & gallery media: Public read, Admin-only write (up to 20 MB)
+    // Public website & gallery media: Public read, authorized Admin-only write/delete (max 20 MB)
     match /public-media/{allMedia=**} {
       allow read: if true;
-      allow write: if isVerifiedAdmin()
-        && request.resource.size > 0
-        && request.resource.size <= 20 * 1024 * 1024
-        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow create, update: if isVerifiedAdmin() && isAllowedAdminImageUpload();
+      allow delete: if isVerifiedAdmin();
     }
 
-    // Public homepage looping background videos: Public read, Admin-only write (up to 200 MB)
+    // Public homepage looping background videos: Public read, authorized Admin-only upload/replace/delete (max 20 MB)
     match /public-videos/{allVideos=**} {
       allow read: if true;
-      allow write: if isVerifiedAdmin()
-        && request.resource.size > 0
-        && request.resource.size <= 200 * 1024 * 1024
-        && request.resource.contentType.matches('video/(mp4|webm)');
+      allow create, update: if isVerifiedAdmin() && isAllowedAdminVideoUpload();
+      allow delete: if isVerifiedAdmin();
     }
   }
 }
