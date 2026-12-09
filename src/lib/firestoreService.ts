@@ -26,6 +26,7 @@ import {
   DEFAULT_GALLERY_ITEMS,
   DEFAULT_SERVICES_STRUCTURE,
   DEFAULT_SETTINGS,
+  normalizeOfficialAddress,
 } from './defaults';
 import { computeLookupHashWithFallback } from './bookingEngine';
 import type {
@@ -103,11 +104,14 @@ export async function fetchHomeEssentialData(forceRefresh = false): Promise<Home
 
   const [settingsRes, bannersRes, servicesRes, packagesRes, videosRes] = await Promise.all([
     getDoc(doc(db, 'website_settings', 'main'))
-      .then((snap) =>
-        snap.exists()
-          ? { settings: { ...DEFAULT_SETTINGS, ...(snap.data() as WebsiteSettings) }, hasDb: true }
-          : { settings: { ...DEFAULT_SETTINGS }, hasDb: false }
-      )
+      .then((snap) => {
+        if (!snap.exists()) {
+          return { settings: { ...DEFAULT_SETTINGS }, hasDb: false };
+        }
+        const merged = { ...DEFAULT_SETTINGS, ...(snap.data() as WebsiteSettings) };
+        merged.address = normalizeOfficialAddress(merged.address);
+        return { settings: merged, hasDb: true };
+      })
       .catch((error) => {
         console.warn('Unable to read website_settings/main, using defaults:', error);
         return { settings: { ...DEFAULT_SETTINGS }, hasDb: false };

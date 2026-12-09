@@ -49,7 +49,7 @@ import {
   ROOM_FACILITY_META,
 } from '../../lib/roomService';
 import { fromRoomBookingRecord, printRoomBookingPdf } from '../../lib/roomBookingPdf';
-import { ASSET_IMAGES, DEFAULT_ROOM_RULES } from '../../lib/defaults';
+import { ASSET_IMAGES, DEFAULT_ROOM_RULES, OFFICIAL_LOCATION } from '../../lib/defaults';
 import { uploadPublicMediaWithFallback } from '../../lib/firebase';
 import {
   buildWhatsAppLink,
@@ -99,7 +99,7 @@ function createEmptyRoomDraft(): RoomItem {
     maxGuestsPerRoom: 2,
     checkInTime: '12:00 PM',
     checkOutTime: '11:00 AM',
-    location: 'Near Paidal Marg, Laxman Jhula, Rishikesh',
+    location: OFFICIAL_LOCATION.shortAddress,
     facilities: createDefaultRoomFacilities(),
     otherFacilities: [],
     roomRules: DEFAULT_ROOM_RULES,

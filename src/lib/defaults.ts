@@ -27,6 +27,38 @@ export const ASSET_IMAGES = {
   flyingFox: '/src/assets/images/flying_fox_adventure_rishikesh_1796739265012.webp',
 } as const;
 
+export const OFFICIAL_LOCATION = {
+  address:
+    'Laxman Jhula Road, Opp. Anand Dham Ashram, Tapovan, Rishikesh, Uttarakhand – 249192, India.',
+  shortAddress:
+    'Laxman Jhula Road, Opp. Anand Dham Ashram, Tapovan, Rishikesh, Uttarakhand – 249192',
+  plusCode: '48HG+48V, Rishikesh, Uttarakhand.',
+  plusCodeQuery: '48HG+48V, Rishikesh, Uttarakhand, India',
+  geocodeFallbackQuery:
+    'Laxman Jhula Road, Opp. Anand Dham Ashram, Tapovan, Rishikesh, Uttarakhand 249192, India',
+  directionsUrl:
+    'https://www.google.com/maps/dir/?api=1&destination=' +
+    encodeURIComponent(
+      '48HG+48V, Laxman Jhula Road, Opp. Anand Dham Ashram, Tapovan, Rishikesh, Uttarakhand 249192, India'
+    ),
+  mapsSearchUrl:
+    'https://www.google.com/maps/search/?api=1&query=' +
+    encodeURIComponent('48HG+48V, Rishikesh, Uttarakhand, India'),
+} as const;
+
+export function normalizeOfficialAddress(rawAddress?: string | null): string {
+  const trimmed = (rawAddress || '').trim();
+  if (!trimmed) return OFFICIAL_LOCATION.address;
+  if (
+    /paidal\s*marg/i.test(trimmed) ||
+    /anand\s*dham\s*ashram\s*lane/i.test(trimmed) ||
+    (/^anand\s*dham\s*ashram/i.test(trimmed) && !/249192/i.test(trimmed))
+  ) {
+    return OFFICIAL_LOCATION.address;
+  }
+  return trimmed;
+}
+
 export const DEFAULT_SETTINGS: WebsiteSettings = {
   businessName: 'RIDDHI SIDDHI YATRA CLUB',
   ownerName: 'PREM SAGAR KUSHWAHA',
@@ -39,9 +71,9 @@ export const DEFAULT_SETTINGS: WebsiteSettings = {
   email: 'riddhisiddhiyatraclub@gmail.com',
   whatsappNumber: '9997393864',
   callNumber: '9458105749',
-  address: 'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh, Uttarakhand, India.',
+  address: OFFICIAL_LOCATION.address,
   aboutText:
-    'Founded and led by Prem Sagar Kushwaha beside the sacred Ganga near Laxman Jhula in Rishikesh, Riddhi Siddhi Yatra Club curates safe whitewater rafting expeditions, Himalayan bungee jumps, serene riverside camps, Chardham pilgrimages, and end-to-end transport coordination. Every journey is overseen locally by our Rishikesh team with transparent verification and personal hospitality.',
+    'Founded and led by Prem Sagar Kushwaha on Laxman Jhula Road, Tapovan in Rishikesh, Riddhi Siddhi Yatra Club curates safe whitewater rafting expeditions, Himalayan bungee jumps, serene riverside camps, Chardham pilgrimages, and end-to-end transport coordination. Every journey is overseen locally by our Rishikesh team with transparent verification and personal hospitality.',
   upiId: '',
   upiDisplayName: 'Riddhi Siddhi Yatra Club',
   customQrImageUrl: '',
@@ -473,7 +505,7 @@ export const DEFAULT_GALLERY_ITEMS: GalleryPhoto[] = [
     title: 'Laxman Jhula & Emerald Ganga at Golden Hour',
     category: 'yatra',
     imageUrl: ASSET_IMAGES.hero,
-    caption: 'Rishikesh Himalayan foothills near Paidal Marg and Laxman Jhula.',
+    caption: 'Rishikesh Himalayan foothills along Laxman Jhula Road, Tapovan.',
     customerConsentConfirmed: true,
     sortOrder: 1,
   },
@@ -558,7 +590,7 @@ export const DEFAULT_RENTAL_VEHICLES_TEMPLATES: RentalVehicle[] = [
     helmetAvailability: '2 Sanitized ISI Helmets Included',
     rentalTerms: DEFAULT_RENTAL_TERMS,
     depositRefundPolicy: DEFAULT_DEPOSIT_REFUND_POLICY,
-    pickupLocation: 'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh',
+    pickupLocation: OFFICIAL_LOCATION.shortAddress,
     features: ['Automatic Gearless', '2 ISI Helmets', 'Under-Seat Storage', 'Mobile Holder'],
     minAge: 18,
     requiresDrivingLicence: true,
@@ -586,7 +618,7 @@ export const DEFAULT_RENTAL_VEHICLES_TEMPLATES: RentalVehicle[] = [
     helmetAvailability: '2 Sanitized ISI Helmets Included',
     rentalTerms: DEFAULT_RENTAL_TERMS,
     depositRefundPolicy: DEFAULT_DEPOSIT_REFUND_POLICY,
-    pickupLocation: 'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh',
+    pickupLocation: OFFICIAL_LOCATION.shortAddress,
     features: ['125cc Hill Torque', 'Digital Console', '2 ISI Helmets', 'Disc Brake'],
     minAge: 18,
     requiresDrivingLicence: true,
@@ -614,7 +646,7 @@ export const DEFAULT_RENTAL_VEHICLES_TEMPLATES: RentalVehicle[] = [
     helmetAvailability: '2 Full-Face ISI Helmets Included',
     rentalTerms: DEFAULT_RENTAL_TERMS,
     depositRefundPolicy: DEFAULT_DEPOSIT_REFUND_POLICY,
-    pickupLocation: 'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh',
+    pickupLocation: OFFICIAL_LOCATION.shortAddress,
     features: ['350cc Cruiser', 'Dual-Channel ABS', '2 Full-Face Helmets', 'Luggage Mount Ready'],
     minAge: 18,
     requiresDrivingLicence: true,
@@ -642,7 +674,7 @@ export const DEFAULT_RENTAL_VEHICLES_TEMPLATES: RentalVehicle[] = [
     helmetAvailability: '2 Adventure ISI Helmets Included',
     rentalTerms: DEFAULT_RENTAL_TERMS,
     depositRefundPolicy: DEFAULT_DEPOSIT_REFUND_POLICY,
-    pickupLocation: 'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh',
+    pickupLocation: OFFICIAL_LOCATION.shortAddress,
     features: ['Long-Travel Suspension', 'Dual-Channel ABS', 'Luggage Rack', 'USB Charger'],
     minAge: 21,
     requiresDrivingLicence: true,
@@ -681,7 +713,7 @@ export const DEFAULT_ROOMS_TEMPLATES: RoomItem[] = [
     maxGuestsPerRoom: 3,
     checkInTime: '12:00 PM',
     checkOutTime: '11:00 AM',
-    location: 'Near Paidal Marg, Laxman Jhula, Rishikesh',
+    location: OFFICIAL_LOCATION.shortAddress,
     facilities: {
       ac: true,
       attachedBathroom: true,
@@ -714,7 +746,7 @@ export const DEFAULT_ROOMS_TEMPLATES: RoomItem[] = [
     maxGuestsPerRoom: 5,
     checkInTime: '12:00 PM',
     checkOutTime: '11:00 AM',
-    location: 'Near Paidal Marg, Laxman Jhula, Rishikesh',
+    location: OFFICIAL_LOCATION.shortAddress,
     facilities: {
       ac: true,
       attachedBathroom: true,
@@ -739,7 +771,7 @@ export const DEFAULT_ROOMS_TEMPLATES: RoomItem[] = [
     category: 'double_bed_room',
     images: [ASSET_IMAGES.roomsHero, ASSET_IMAGES.roomDeluxe],
     description:
-      'Clean, peaceful double-bed room just steps away from Laxman Jhula Paidal Marg and Ganga ghats — ideal for couples, friends, and rafting groups.',
+      'Clean, peaceful double-bed room on Laxman Jhula Road, Tapovan near Ganga ghats — ideal for couples, friends, and rafting groups.',
     bedDetails: '1 Queen Double Bed',
     pricePerNight: 1500,
     additionalCharges: 0,
@@ -747,7 +779,7 @@ export const DEFAULT_ROOMS_TEMPLATES: RoomItem[] = [
     maxGuestsPerRoom: 2,
     checkInTime: '12:00 PM',
     checkOutTime: '11:00 AM',
-    location: 'Anand Dham Ashram Lane, Laxman Jhula, Rishikesh',
+    location: OFFICIAL_LOCATION.shortAddress,
     facilities: {
       ac: true,
       attachedBathroom: true,
@@ -780,7 +812,7 @@ export const DEFAULT_ROOMS_TEMPLATES: RoomItem[] = [
     maxGuestsPerRoom: 1,
     checkInTime: '12:00 PM',
     checkOutTime: '11:00 AM',
-    location: 'Anand Dham Ashram Lane, Laxman Jhula, Rishikesh',
+    location: OFFICIAL_LOCATION.shortAddress,
     facilities: {
       ac: false,
       attachedBathroom: true,

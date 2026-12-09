@@ -12,7 +12,12 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { DEFAULT_ROOMS_TEMPLATES, DEFAULT_ROOM_RULES } from './defaults';
+import {
+  DEFAULT_ROOMS_TEMPLATES,
+  DEFAULT_ROOM_RULES,
+  OFFICIAL_LOCATION,
+  normalizeOfficialAddress,
+} from './defaults';
 import { formatINR, normalizeDigits } from './utils';
 import {
   computeLookupHashWithFallback,
@@ -420,7 +425,7 @@ function normalizeRoomDoc(id: string, raw: Record<string, unknown>): RoomItem {
     maxGuestsPerRoom: typeof raw.maxGuestsPerRoom === 'number' && raw.maxGuestsPerRoom >= 1 ? raw.maxGuestsPerRoom : 2,
     checkInTime: String(raw.checkInTime || '12:00 PM'),
     checkOutTime: String(raw.checkOutTime || '11:00 AM'),
-    location: String(raw.location || 'Near Paidal Marg, Laxman Jhula, Rishikesh'),
+    location: normalizeOfficialAddress(typeof raw.location === 'string' ? raw.location : '') || OFFICIAL_LOCATION.shortAddress,
     facilities,
     otherFacilities: Array.isArray(raw.otherFacilities)
       ? raw.otherFacilities.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 20)

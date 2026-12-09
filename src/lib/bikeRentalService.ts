@@ -22,6 +22,8 @@ import {
   DEFAULT_DEPOSIT_REFUND_POLICY,
   DEFAULT_RENTAL_TERMS,
   DEFAULT_RENTAL_VEHICLES_TEMPLATES,
+  OFFICIAL_LOCATION,
+  normalizeOfficialAddress,
 } from './defaults';
 import type {
   Offer,
@@ -85,7 +87,14 @@ export async function fetchPublicBikeRentalData(): Promise<PublicBikeRentalData>
     ]);
 
     const dbVehicles: RentalVehicle[] = vehiclesSnap.docs
-      .map((d) => ({ id: d.id, ...(d.data() as Omit<RentalVehicle, 'id'>) }))
+      .map((d) => {
+        const raw = d.data() as Omit<RentalVehicle, 'id'>;
+        return {
+          id: d.id,
+          ...raw,
+          pickupLocation: normalizeOfficialAddress(raw.pickupLocation),
+        };
+      })
       .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
 
     const dateLocks: RentalDateLock[] = locksSnap.docs.map((d) => ({
@@ -766,7 +775,7 @@ export async function adminSaveRentalVehicle(
       .trim()
       .slice(0, 2000),
     pickupLocation: (
-      vehicle.pickupLocation || 'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh'
+      vehicle.pickupLocation || OFFICIAL_LOCATION.shortAddress
     )
       .trim()
       .slice(0, 250),

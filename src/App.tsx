@@ -6,10 +6,6 @@ import {
   CalendarDays,
   Check,
   Loader2,
-  MapPin,
-  MessageCircle,
-  Phone,
-  Search,
   Users,
 } from 'lucide-react';
 import {
@@ -49,7 +45,7 @@ import type {
   ServicePackage,
   WebsiteSettings,
 } from './types/models';
-import { buildTelLink, buildWhatsAppLink, formatINR, todayIsoDate } from './lib/utils';
+import { formatINR, todayIsoDate } from './lib/utils';
 import {
   type ActiveRoute,
   FloatingContactActions,
@@ -87,6 +83,9 @@ const TrackBookingPage = lazy(() =>
 );
 const GallerySection = lazy(() =>
   import('./components/GalleryAndPages').then((m) => ({ default: m.GallerySection }))
+);
+const LocationVisitSection = lazy(() =>
+  import('./components/LocationVisitSection').then((m) => ({ default: m.LocationVisitSection }))
 );
 const ContactAndAboutPage = lazy(() =>
   import('./components/GalleryAndPages').then((m) => ({ default: m.ContactAndAboutPage }))
@@ -259,6 +258,13 @@ export default function App() {
   const [quickServiceKey, setQuickServiceKey] = useState<string>('river-rafting');
   const [quickDate, setQuickDate] = useState<string>(minDate);
   const [quickPersons, setQuickPersons] = useState<number>(2);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   // Lazy load flags to avoid redundant Firestore reads
   const loadedFlagsRef = useRef({
@@ -575,6 +581,23 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F4F8FC] text-[#0B2545] overflow-x-hidden">
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+
       {/* 1. LOGO + MENU */}
       <SiteHeader
         settings={settings}
@@ -896,56 +919,20 @@ export default function App() {
               </div>
             </section>
 
-            {/* 7. CONTACT / WHATSAPP */}
-            <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
-              <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-xs grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-                <div className="lg:col-span-8 space-y-3">
-                  <h2 className="font-display text-2xl font-bold text-[#0B2545]">
-                    Need Help? Contact Us
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-600 flex items-start gap-2">
-                    <MapPin className="w-4 h-4 text-[#D99B16] shrink-0 mt-0.5" />
-                    <span>{settings.address}</span>
-                  </p>
-                  <div className="flex flex-wrap gap-3 pt-1">
-                    <a
-                      href={buildWhatsAppLink(settings.whatsappNumber)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white text-sm font-bold"
-                    >
-                      <MessageCircle className="w-4 h-4" />
-                      WhatsApp {settings.whatsappNumber}
-                    </a>
-                    <a
-                      href={buildTelLink(settings.callNumber)}
-                      className="inline-flex items-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#0B2545] hover:bg-[#134074] text-white text-sm font-bold"
-                    >
-                      <Phone className="w-4 h-4 text-[#F5B700]" />
-                      Call {settings.callNumber}
-                    </a>
-                  </div>
-                </div>
-
-                <div className="lg:col-span-4 rounded-2xl bg-[#F4F8FC] border border-blue-100 p-5 space-y-3">
-                  <p className="font-display font-bold text-base text-[#0B2545] inline-flex items-center gap-2">
-                    <Search className="w-4 h-4 text-[#D99B16]" />
-                    My Booking / मेरी बुकिंग
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    Check booking status or download your PDF voucher.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => navigate('track')}
-                    className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#0B2545] hover:bg-[#134074] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    Track My Booking
-                    <ArrowRight className="w-3.5 h-3.5 text-[#F5B700]" />
-                  </button>
-                </div>
-              </div>
-            </section>
+            {/* 7. LOCATION / VISIT US & CONTACT */}
+            <Suspense
+              fallback={
+                <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
+                  <div className="h-[420px] rounded-3xl bg-white border border-slate-200 animate-pulse" />
+                </section>
+              }
+            >
+              <LocationVisitSection
+                settings={settings}
+                variant="home"
+                onOpenTrackBooking={() => navigate('track')}
+              />
+            </Suspense>
           </div>
         )}
 

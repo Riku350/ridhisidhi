@@ -40,7 +40,7 @@ import {
   type PrepareRentalResponse,
 } from '../../lib/bikeRentalService';
 import { generateBikeRentalPdf } from '../../lib/bikeRentalPdf';
-import { DEFAULT_DEPOSIT_REFUND_POLICY, DEFAULT_RENTAL_TERMS } from '../../lib/defaults';
+import { DEFAULT_DEPOSIT_REFUND_POLICY, DEFAULT_RENTAL_TERMS, OFFICIAL_LOCATION } from '../../lib/defaults';
 import { formatUserFriendlyError } from '../../lib/firebase';
 import {
   compressPrivateDocument,
@@ -74,7 +74,7 @@ function addDaysIso(iso: string, days: number): string {
 }
 
 const DEFAULT_PICKUP_LOCATIONS = [
-  'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh',
+  OFFICIAL_LOCATION.shortAddress,
   'Tapovan Main Market, Rishikesh',
   'Ram Jhula Parking / Ghat Road, Rishikesh',
   'Rishikesh Railway Station / ISBT (Subject to Coordinator Approval)',

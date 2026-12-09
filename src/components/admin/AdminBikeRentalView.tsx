@@ -55,6 +55,7 @@ import { generateBikeRentalPdf } from '../../lib/bikeRentalPdf';
 import {
   DEFAULT_DEPOSIT_REFUND_POLICY,
   DEFAULT_RENTAL_TERMS,
+  OFFICIAL_LOCATION,
 } from '../../lib/defaults';
 import {
   getPrivateDocumentDownloadUrlAdmin,
@@ -127,7 +128,7 @@ function createEmptyVehicleDraft(): RentalVehicle {
     helmetAvailability: '2 ISI Helmets Included Free',
     rentalTerms: DEFAULT_RENTAL_TERMS,
     depositRefundPolicy: DEFAULT_DEPOSIT_REFUND_POLICY,
-    pickupLocation: 'Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh',
+    pickupLocation: OFFICIAL_LOCATION.shortAddress,
     features: ['Self Start', '2 ISI Helmets', 'Mobile Holder', 'Sanitized Vehicle'],
     minAge: 18,
     requiresDrivingLicence: true,

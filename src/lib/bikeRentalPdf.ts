@@ -4,7 +4,7 @@ import type {
   RentalVehicle,
   WebsiteSettings,
 } from '../types/models';
-import { DEFAULT_DEPOSIT_REFUND_POLICY, DEFAULT_RENTAL_TERMS } from './defaults';
+import { DEFAULT_DEPOSIT_REFUND_POLICY, DEFAULT_RENTAL_TERMS, OFFICIAL_LOCATION } from './defaults';
 import { formatDateReadable, formatTime12Hour, VEHICLE_CATEGORY_LABELS } from './bikeRentalService';
 
 export type BikeRentalPdfKind = 'rental_agreement' | 'rental_invoice' | 'rental_request_receipt';
@@ -398,7 +398,7 @@ export async function generateBikeRentalPdf(input: BikeRentalPdfInput): Promise<
     doc.setFontSize(7.6);
     doc.setTextColor(...SLATE_MUTED);
     doc.text(
-      `${businessName} • Anand Dham Ashram, Near Paidal Marg, Laxman Jhula, Rishikesh`,
+      `${businessName} • ${OFFICIAL_LOCATION.shortAddress}`,
       margin,
       pageH - 22
     );

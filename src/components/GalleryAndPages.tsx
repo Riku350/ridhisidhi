@@ -1,8 +1,13 @@
-import React, { useMemo, useState } from 'react';
-import { Award, Mail, MapPin, MessageCircle, Phone, ShieldCheck, UserCheck, X } from 'lucide-react';
+import React, { lazy, Suspense, useMemo, useState } from 'react';
+import { Award, Mail, MapPin, MessageCircle, Navigation, Phone, ShieldCheck, UserCheck, X } from 'lucide-react';
 import type { GalleryCategory, GalleryPhoto, WebsiteSettings } from '../types/models';
+import { OFFICIAL_LOCATION } from '../lib/defaults';
 import { buildTelLink, buildWhatsAppLink } from '../lib/utils';
 import { SafeImage } from './SafeImage';
+
+const LocationVisitSection = lazy(() =>
+  import('./LocationVisitSection').then((m) => ({ default: m.LocationVisitSection }))
+);
 
 interface GallerySectionProps {
   photos: GalleryPhoto[];
@@ -208,7 +213,7 @@ export function ContactAndAboutPage({
             </p>
             <p className="font-display text-lg font-bold text-white">{ownerName}</p>
             <p className="text-xs text-slate-200">
-              {settings.businessName} • Laxman Jhula, Rishikesh
+              {settings.businessName} • Tapovan, Laxman Jhula Road, Rishikesh
             </p>
           </div>
         </div>
@@ -261,20 +266,45 @@ export function ContactAndAboutPage({
             <MapPin className="w-6 h-6" />
           </div>
           <h2 className="font-display text-xl font-bold text-[#0B2545]">Rishikesh Office</h2>
-          <p className="text-sm text-slate-700 leading-relaxed">{settings.address}</p>
+          <p className="text-sm font-medium text-slate-800 leading-relaxed">
+            {OFFICIAL_LOCATION.address}
+          </p>
+          <p className="text-xs font-mono-tabular font-semibold text-[#0B2545]">
+            Google Plus Code: {OFFICIAL_LOCATION.plusCode}
+          </p>
           <p className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
             <Award className="w-4 h-4 text-[#D99B16]" />
             Managed by {ownerName}
           </p>
-          <a
-            href={`mailto:${settings.email}`}
-            className="inline-flex items-center gap-2 text-sm font-bold text-[#0B2545] hover:underline break-all"
-          >
-            <Mail className="w-4 h-4 shrink-0 text-[#D99B16]" />
-            {settings.email}
-          </a>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <a
+              href={OFFICIAL_LOCATION.directionsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 text-xs font-bold text-[#0B2545] bg-[#F5B700] rounded-xl hover:bg-[#e5aa00] transition-colors"
+            >
+              <Navigation className="w-3.5 h-3.5" />
+              Get Directions
+            </a>
+            <a
+              href={`mailto:${settings.email}`}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B2545] hover:underline break-all"
+            >
+              <Mail className="w-3.5 h-3.5 shrink-0 text-[#D99B16]" />
+              {settings.email}
+            </a>
+          </div>
         </div>
       </div>
+
+      {/* Interactive Google Map & Visit Us Section */}
+      <Suspense
+        fallback={
+          <div className="h-[360px] rounded-3xl bg-white border border-slate-200 animate-pulse" />
+        }
+      >
+        <LocationVisitSection settings={settings} variant="contact" />
+      </Suspense>
     </section>
   );
 }

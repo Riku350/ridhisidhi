@@ -9,6 +9,7 @@ import {
   MapPin,
   Menu,
   MessageCircle,
+  Navigation,
   Phone,
   ShieldCheck,
   TicketCheck,
@@ -16,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { WebsiteSettings } from '../types/models';
+import { OFFICIAL_LOCATION } from '../lib/defaults';
 import { buildTelLink, buildWhatsAppLink, isValidImageSrc } from '../lib/utils';
 
 export type ActiveRoute =
@@ -336,7 +338,22 @@ export function SiteFooter({ settings, onNavigate }: FooterProps) {
             <div className="space-y-1.5 text-xs sm:text-sm text-slate-300">
               <p className="flex items-start gap-2">
                 <MapPin className="w-4 h-4 text-[#F5B700] shrink-0 mt-0.5" />
-                <span>{settings.address}</span>
+                <span>{OFFICIAL_LOCATION.address}</span>
+              </p>
+              <p className="flex items-center gap-2 text-xs text-slate-400 pl-6">
+                <span>Plus Code:</span>
+                <span className="font-mono-tabular text-[#F5B700] font-semibold">
+                  {OFFICIAL_LOCATION.plusCode}
+                </span>
+                <a
+                  href={OFFICIAL_LOCATION.directionsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-white hover:text-[#F5B700] underline font-semibold ml-1"
+                >
+                  <Navigation className="w-3 h-3" />
+                  Directions
+                </a>
               </p>
               <p className="flex items-center gap-2">
                 <MessageCircle className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -446,7 +463,7 @@ export function SiteFooter({ settings, onNavigate }: FooterProps) {
           <p>
             © {new Date().getFullYear()} {settings.businessName} • {ownerName}
           </p>
-          <p>Laxman Jhula, Rishikesh, Uttarakhand</p>
+          <p>Tapovan, Laxman Jhula Road, Rishikesh, Uttarakhand – 249192</p>
         </div>
       </div>
     </footer>
