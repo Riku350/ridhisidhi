@@ -446,7 +446,6 @@ export function ServiceCatalog({
   subtitle = 'Choose an adventure activity, spiritual yatra, or travel service to view full details and book directly.',
 }: ServiceCatalogProps) {
   const [selectedCategory, setSelectedCategory] = useState<'all' | ServiceCategory>(initialCategory);
-  const [inspectingService, setInspectingService] = useState<ServiceItem | null>(null);
 
   const activeServices = useMemo(
     () =>
@@ -511,20 +510,11 @@ export function ServiceCatalog({
               key={service.id}
               service={service}
               packages={packages}
-              onViewDetails={(s) => setInspectingService(s)}
+              onViewDetails={(s) => onBookService(s, null)}
               onBookService={onBookService}
             />
           ))}
         </div>
-      )}
-
-      {inspectingService && (
-        <ServiceDetailModal
-          service={inspectingService}
-          packages={packages}
-          onClose={() => setInspectingService(null)}
-          onBookService={onBookService}
-        />
       )}
     </section>
   );

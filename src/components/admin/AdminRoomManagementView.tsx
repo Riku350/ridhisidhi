@@ -18,6 +18,7 @@ import {
   Save,
   Search,
   Sparkles,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -40,15 +41,23 @@ import {
   adminUpdateRoomBooking,
   ALL_ROOM_BOOKING_STATUSES,
   ALL_ROOM_CATEGORIES,
+  computeRoomAvailabilityForRange,
   createDefaultRoomFacilities,
   fetchAdminRoomData,
+  getEffectiveTotalRooms,
   ROOM_CATEGORY_LABELS,
   ROOM_FACILITY_META,
 } from '../../lib/roomService';
 import { fromRoomBookingRecord, printRoomBookingPdf } from '../../lib/roomBookingPdf';
 import { ASSET_IMAGES, DEFAULT_ROOM_RULES } from '../../lib/defaults';
 import { uploadPublicMediaWithFallback } from '../../lib/firebase';
-import { buildWhatsAppLink, compressPublicImage, formatINR, isValidImageSrc } from '../../lib/utils';
+import {
+  buildWhatsAppLink,
+  compressPublicImage,
+  formatINR,
+  isValidImageSrc,
+  todayIsoDate,
+} from '../../lib/utils';
 
 interface AdminRoomManagementViewProps {
   adminEmail: string;
@@ -79,13 +88,20 @@ function createEmptyRoomDraft(): RoomItem {
     description: '',
     bedDetails: '1 Queen Double Bed',
     pricePerNight: 1500,
+    weekendPrice: 0,
+    seasonalPrice: 0,
+    seasonalPriceActive: false,
+    specialDiscountPercent: 0,
+    extraGuestCharge: 0,
     additionalCharges: 0,
     totalRooms: 2,
+    maintenanceRooms: 0,
     maxGuestsPerRoom: 2,
     checkInTime: '12:00 PM',
     checkOutTime: '11:00 AM',
     location: 'Near Paidal Marg, Laxman Jhula, Rishikesh',
     facilities: createDefaultRoomFacilities(),
+    otherFacilities: [],
     roomRules: DEFAULT_ROOM_RULES,
     availabilityStatus: 'available',
     active: true,
@@ -120,6 +136,7 @@ export function AdminRoomManagementView({
   // Room editor state
   const [editingRoom, setEditingRoom] = useState<RoomItem | null>(null);
   const [isNewRoom, setIsNewRoom] = useState(false);
+  const [otherFacilitiesText, setOtherFacilitiesText] = useState('');
   const [newImageUrl, setNewImageUrl] = useState('');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
@@ -223,6 +240,42 @@ export function AdminRoomManagementView({
     }
   };
 
+  const handleReplaceRoomPhoto = async (idx: number, file: File | undefined) => {
+    if (!file || !editingRoom) return;
+    setUploadingPhoto(true);
+    setError('');
+    try {
+      const dataUrl = await compressPublicImage(file);
+      const uploadedUrl = await uploadPublicMediaWithFallback(
+        file,
+        `rooms/${editingRoom.id || 'new'}`,
+        dataUrl,
+      );
+      const updated = [...editingRoom.images];
+      updated[idx] = uploadedUrl;
+      setEditingRoom({
+        ...editingRoom,
+        images: updated,
+      });
+      showToast('Room photo replaced.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to replace room photo.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleSetMainRoomPhoto = (idx: number) => {
+    if (!editingRoom || idx <= 0 || idx >= editingRoom.images.length) return;
+    const next = [...editingRoom.images];
+    const [picked] = next.splice(idx, 1);
+    next.unshift(picked);
+    setEditingRoom({
+      ...editingRoom,
+      images: next,
+    });
+  };
+
   const handleAddImageUrl = () => {
     if (!editingRoom) return;
     const trimmed = newImageUrl.trim();
@@ -247,6 +300,17 @@ export function AdminRoomManagementView({
     }
     const slug = slugifyRoom(editingRoom.slug || editingRoom.name);
     const id = isNewRoom ? `${slug}-${Date.now().toString(36).slice(-4)}` : editingRoom.id;
+    const safeTotalRooms = Math.max(1, Math.min(100, Math.round(Number(editingRoom.totalRooms) || 1)));
+    const safeMaintenance = Math.max(
+      0,
+      Math.min(safeTotalRooms, Math.round(Number(editingRoom.maintenanceRooms) || 0)),
+    );
+    const parsedOtherFacilities = otherFacilitiesText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 15);
+
     const toSave: RoomItem = {
       ...editingRoom,
       id,
@@ -255,9 +319,20 @@ export function AdminRoomManagementView({
       bedDetails: editingRoom.bedDetails.trim() || '1 Double Bed',
       location: editingRoom.location.trim() || settings.address,
       pricePerNight: Math.max(0, Math.round(Number(editingRoom.pricePerNight) || 0)),
+      weekendPrice: Math.max(0, Math.round(Number(editingRoom.weekendPrice) || 0)),
+      seasonalPrice: Math.max(0, Math.round(Number(editingRoom.seasonalPrice) || 0)),
+      seasonalPriceActive: Boolean(editingRoom.seasonalPriceActive),
+      specialDiscountPercent: Math.max(
+        0,
+        Math.min(90, Math.round(Number(editingRoom.specialDiscountPercent) || 0)),
+      ),
+      extraGuestCharge: Math.max(0, Math.round(Number(editingRoom.extraGuestCharge) || 0)),
       additionalCharges: Math.max(0, Math.round(Number(editingRoom.additionalCharges) || 0)),
-      totalRooms: Math.max(1, Math.min(100, Math.round(Number(editingRoom.totalRooms) || 1))),
+      totalRooms: safeTotalRooms,
+      maintenanceRooms: safeMaintenance,
       maxGuestsPerRoom: Math.max(1, Math.min(20, Math.round(Number(editingRoom.maxGuestsPerRoom) || 2))),
+      otherFacilities: parsedOtherFacilities,
+      roomRules: (editingRoom.roomRules || '').trim(),
       images: editingRoom.images.length > 0 ? editingRoom.images : [ASSET_IMAGES.roomsHero],
     };
 
@@ -679,6 +754,7 @@ export function AdminRoomManagementView({
                     type="button"
                     onClick={() => {
                       setIsNewRoom(true);
+                      setOtherFacilitiesText('');
                       setEditingRoom(createEmptyRoomDraft());
                     }}
                     className="px-4 py-2.5 rounded-2xl bg-[#0B2545] hover:bg-[#133A6B] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
@@ -701,7 +777,20 @@ export function AdminRoomManagementView({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {rooms.map((room) => (
+                  {rooms.map((room) => {
+                    const today = todayIsoDate();
+                    const dTomorrow = new Date(`${today}T00:00:00Z`);
+                    dTomorrow.setUTCDate(dTomorrow.getUTCDate() + 1);
+                    const tomorrow = dTomorrow.toISOString().slice(0, 10);
+                    const todayAvail = computeRoomAvailabilityForRange(room, allocations, today, tomorrow, 1);
+                    const todayBookedUnits = new Set(
+                      allocations
+                        .filter((a) => a.roomId === room.id && a.date === today && a.source === 'booking' && a.unitNumber >= 1)
+                        .map((a) => a.unitNumber),
+                    ).size;
+                    const maintCount = Math.max(0, room.maintenanceRooms || 0);
+
+                    return (
                     <div
                       key={room.id}
                       className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-2xs flex flex-col sm:flex-row"
@@ -723,7 +812,7 @@ export function AdminRoomManagementView({
                         </span>
                       </div>
                       <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                        <div>
+                        <div className="space-y-2">
                           <div className="flex items-start justify-between gap-2">
                             <div>
                               <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#D99B16]">
@@ -733,13 +822,42 @@ export function AdminRoomManagementView({
                                 {room.name}
                               </h3>
                             </div>
-                            <span className="font-display text-base font-extrabold text-[#0B2545] shrink-0">
-                              {formatINR(room.pricePerNight)}/nt
-                            </span>
+                            <div className="text-right shrink-0">
+                              <span className="font-display text-base font-extrabold text-[#0B2545] block">
+                                {formatINR(room.pricePerNight)}/nt
+                              </span>
+                              {room.specialDiscountPercent && room.specialDiscountPercent > 0 ? (
+                                <span className="text-[10px] font-bold text-emerald-700">
+                                  {room.specialDiscountPercent}% OFF
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
-                          <p className="text-xs text-slate-600 mt-1">
-                            Inventory: <strong>{room.totalRooms} room{room.totalRooms > 1 ? 's' : ''}</strong> • Max{' '}
-                            <strong>{room.maxGuestsPerRoom} guests/room</strong> • {room.bedDetails}
+
+                          {/* Live Today Inventory Breakdown */}
+                          <div className="grid grid-cols-4 gap-1.5 text-center">
+                            <div className="rounded-xl bg-slate-50 border border-slate-200 py-1 px-1">
+                              <p className="text-[9px] font-bold uppercase text-slate-500">Total</p>
+                              <p className="text-xs font-mono-tabular font-extrabold text-[#0B2545]">{room.totalRooms}</p>
+                            </div>
+                            <div className="rounded-xl bg-emerald-50 border border-emerald-200 py-1 px-1">
+                              <p className="text-[9px] font-bold uppercase text-emerald-700">Avail</p>
+                              <p className="text-xs font-mono-tabular font-extrabold text-emerald-900">{todayAvail.availableRooms}</p>
+                            </div>
+                            <div className="rounded-xl bg-blue-50 border border-blue-200 py-1 px-1">
+                              <p className="text-[9px] font-bold uppercase text-blue-700">Booked</p>
+                              <p className="text-xs font-mono-tabular font-extrabold text-[#0B2545]">{todayBookedUnits}</p>
+                            </div>
+                            <div className="rounded-xl bg-amber-50 border border-amber-200 py-1 px-1">
+                              <p className="text-[9px] font-bold uppercase text-amber-800">Maint</p>
+                              <p className="text-xs font-mono-tabular font-extrabold text-amber-950">{maintCount}</p>
+                            </div>
+                          </div>
+
+                          <p className="text-[11px] text-slate-600">
+                            Max <strong>{room.maxGuestsPerRoom} guests</strong> • {room.bedDetails}
+                            {room.weekendPrice && room.weekendPrice > 0 ? ` • Wknd ${formatINR(room.weekendPrice)}` : ''}
+                            {room.seasonalPriceActive && room.seasonalPrice ? ` • Season ${formatINR(room.seasonalPrice)}` : ''}
                           </p>
                         </div>
 
@@ -748,6 +866,7 @@ export function AdminRoomManagementView({
                             type="button"
                             onClick={() => {
                               setIsNewRoom(false);
+                              setOtherFacilitiesText((room.otherFacilities || []).join(', '));
                               setEditingRoom({ ...room, facilities: { ...room.facilities } });
                             }}
                             className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B2545] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -787,7 +906,8 @@ export function AdminRoomManagementView({
                         </div>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -876,7 +996,8 @@ export function AdminRoomManagementView({
                       const bookedCount = new Set(
                         dayItems.filter((a) => a.source === 'booking' && a.unitNumber >= 1).map((a) => a.unitNumber),
                       ).size;
-                      const freeCount = isBlocked ? 0 : Math.max(0, selectedCalendarRoom.totalRooms - bookedCount);
+                      const effectiveUnits = getEffectiveTotalRooms(selectedCalendarRoom);
+                      const freeCount = isBlocked ? 0 : Math.max(0, effectiveUnits - bookedCount);
 
                       return (
                         <button
@@ -899,7 +1020,7 @@ export function AdminRoomManagementView({
                           <p className="text-[10px] font-bold mt-1">
                             {isBlocked
                               ? 'Blocked'
-                              : `${freeCount}/${selectedCalendarRoom.totalRooms} free`}
+                              : `${freeCount}/${effectiveUnits} free`}
                           </p>
                         </button>
                       );
@@ -967,28 +1088,95 @@ export function AdminRoomManagementView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Price / Night (₹) *</label>
-                  <input
-                    type="number"
-                    min={0}
-                    required
-                    value={editingRoom.pricePerNight}
-                    onChange={(e) => setEditingRoom({ ...editingRoom, pricePerNight: Number(e.target.value) })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-[#0B2545]"
-                  />
+              {/* Room Price Management */}
+              <div className="rounded-2xl bg-[#F4F8FC] border border-blue-100 p-4 space-y-3">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B2545]">
+                  Room Price Management
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Per Night Price (₹) *</label>
+                    <input
+                      type="number"
+                      min={0}
+                      required
+                      value={editingRoom.pricePerNight}
+                      onChange={(e) => setEditingRoom({ ...editingRoom, pricePerNight: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-bold text-[#0B2545]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Weekend Price (Fri–Sat ₹)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingRoom.weekendPrice || 0}
+                      onChange={(e) => setEditingRoom({ ...editingRoom, weekendPrice: Number(e.target.value) })}
+                      placeholder="0 = same as normal"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-bold text-[#0B2545]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Seasonal Price (₹)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingRoom.seasonalPrice || 0}
+                      onChange={(e) => setEditingRoom({ ...editingRoom, seasonalPrice: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-bold text-[#0B2545]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Special Discount (%)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={90}
+                      value={editingRoom.specialDiscountPercent || 0}
+                      onChange={(e) =>
+                        setEditingRoom({ ...editingRoom, specialDiscountPercent: Number(e.target.value) })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-bold text-[#0B2545]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Extra Guest Charge (₹/nt)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingRoom.extraGuestCharge || 0}
+                      onChange={(e) =>
+                        setEditingRoom({ ...editingRoom, extraGuestCharge: Number(e.target.value) })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-bold text-[#0B2545]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Additional Charges (₹)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingRoom.additionalCharges}
+                      onChange={(e) => setEditingRoom({ ...editingRoom, additionalCharges: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-bold text-[#0B2545]"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Extra Charges (₹)</label>
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-[#0B2545] cursor-pointer">
                   <input
-                    type="number"
-                    min={0}
-                    value={editingRoom.additionalCharges}
-                    onChange={(e) => setEditingRoom({ ...editingRoom, additionalCharges: Number(e.target.value) })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-[#0B2545]"
+                    type="checkbox"
+                    checked={Boolean(editingRoom.seasonalPriceActive)}
+                    onChange={(e) =>
+                      setEditingRoom({ ...editingRoom, seasonalPriceActive: e.target.checked })
+                    }
+                    className="accent-[#0B2545]"
                   />
-                </div>
+                  Apply Seasonal Price right now (overrides normal/weekend nightly rate)
+                </label>
+              </div>
+
+              {/* Inventory & Capacity */}
+              <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Total Rooms *</label>
                   <input
@@ -998,6 +1186,19 @@ export function AdminRoomManagementView({
                     required
                     value={editingRoom.totalRooms}
                     onChange={(e) => setEditingRoom({ ...editingRoom, totalRooms: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-[#0B2545]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Maintenance Rooms</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={editingRoom.totalRooms}
+                    value={editingRoom.maintenanceRooms || 0}
+                    onChange={(e) =>
+                      setEditingRoom({ ...editingRoom, maintenanceRooms: Number(e.target.value) })
+                    }
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-[#0B2545]"
                   />
                 </div>
@@ -1048,7 +1249,7 @@ export function AdminRoomManagementView({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Location *</label>
+                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Complete Address / Location *</label>
                 <input
                   type="text"
                   required
@@ -1059,7 +1260,7 @@ export function AdminRoomManagementView({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Description</label>
+                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Room Description</label>
                 <textarea
                   rows={3}
                   value={editingRoom.description}
@@ -1068,9 +1269,20 @@ export function AdminRoomManagementView({
                 />
               </div>
 
-              {/* Explicit Facilities Checkboxes (ONLY checked items appear publicly) */}
               <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-2">
+                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Room Rules (1 per line)</label>
+                <textarea
+                  rows={3}
+                  value={editingRoom.roomRules || ''}
+                  onChange={(e) => setEditingRoom({ ...editingRoom, roomRules: e.target.value })}
+                  placeholder="Valid photo ID required at check-in..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-[#0B2545]"
+                />
+              </div>
+
+              {/* Explicit Facilities Checkboxes (ONLY checked items appear publicly) */}
+              <div className="space-y-2.5">
+                <label className="block text-[11px] font-bold uppercase text-slate-500">
                   Enabled Facilities (Only checked items show on the website)
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -1104,29 +1316,81 @@ export function AdminRoomManagementView({
                     );
                   })}
                 </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Other Facilities (comma separated, optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={otherFacilitiesText}
+                    onChange={(e) => setOtherFacilitiesText(e.target.value)}
+                    placeholder="e.g. Electric Kettle, Room Service, Yoga Mat, Lift"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-[#0B2545]"
+                  />
+                </div>
               </div>
 
-              {/* Multiple Room Photos */}
+              {/* Room Photo Management (Upload, Set Main, Replace, Delete) */}
               <div className="space-y-2.5">
                 <label className="block text-[11px] font-bold uppercase text-slate-500">
-                  Room Photos ({editingRoom.images.length}/10)
+                  Room Photo Management ({editingRoom.images.length}/10) — First photo is Main Photo
                 </label>
-                <div className="flex flex-wrap gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {editingRoom.images.map((url, idx) => (
-                    <div key={`${url}-${idx}`} className="relative w-20 h-16 rounded-xl overflow-hidden border border-slate-200">
-                      <img src={url} alt={`Room ${idx + 1}`} className="w-full h-full object-cover" />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditingRoom({
-                            ...editingRoom,
-                            images: editingRoom.images.filter((_, i) => i !== idx),
-                          })
-                        }
-                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
+                    <div
+                      key={`${url.slice(0, 24)}-${idx}`}
+                      className={`rounded-2xl overflow-hidden border-2 bg-slate-50 ${
+                        idx === 0 ? 'border-[#F5B700]' : 'border-slate-200'
+                      }`}
+                    >
+                      <div className="relative h-24 bg-slate-100">
+                        <img src={url} alt={`Room ${idx + 1}`} className="w-full h-full object-cover" />
+                        {idx === 0 && (
+                          <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-[#0B2545] text-[#F5B700] text-[10px] font-extrabold inline-flex items-center gap-1">
+                            <Star className="w-2.5 h-2.5 fill-current" />
+                            Main
+                          </span>
+                        )}
+                      </div>
+                      <div className="p-1.5 flex items-center justify-between gap-1 bg-white">
+                        {idx > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => handleSetMainRoomPhoto(idx)}
+                            className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Star className="w-3 h-3" />
+                            Main
+                          </button>
+                        ) : (
+                          <span className="text-[10px] font-bold text-slate-400 px-1">Cover</span>
+                        )}
+                        <div className="flex items-center gap-1">
+                          <label className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0B2545] text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer">
+                            <RefreshCw className="w-3 h-3" />
+                            Replace
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => void handleReplaceRoomPhoto(idx, e.target.files?.[0])}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingRoom({
+                                ...editingRoom,
+                                images: editingRoom.images.filter((_, i) => i !== idx),
+                              })
+                            }
+                            aria-label="Delete photo"
+                            className="w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 flex items-center justify-center cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   ))}
                 </div>

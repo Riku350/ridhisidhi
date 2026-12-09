@@ -38,6 +38,7 @@ import {
 import { generateBikeRentalPdf } from '../../lib/bikeRentalPdf';
 import { buildTelLink, buildWhatsAppLink, formatINR, todayIsoDate } from '../../lib/utils';
 import { SafeImage } from '../SafeImage';
+import { ServiceDetailsPage } from '../ServiceDetailsPage';
 import { BikeRentalBookingPage } from './BikeRentalBookingPage';
 import { WhatsAppAppSelectorModal } from './WhatsAppAppSelectorModal';
 
@@ -75,9 +76,8 @@ export function BikeRentalPage({
   const [filterStartDate, setFilterStartDate] = useState('');
   const [filterReturnDate, setFilterReturnDate] = useState('');
 
+  const [detailVehicle, setDetailVehicle] = useState<RentalVehicle | null>(null);
   const [bookingVehicle, setBookingVehicle] = useState<RentalVehicle | null>(null);
-  const [inspectingVehicle, setInspectingVehicle] = useState<RentalVehicle | null>(null);
-  const [inspectPhotoIdx, setInspectPhotoIdx] = useState(0);
 
   // WhatsApp Inquiry Two-App Selector
   const [waInquiryMessage, setWaInquiryMessage] = useState<string | null>(null);
@@ -128,7 +128,7 @@ export function BikeRentalPage({
     }
   };
 
-  // Dedicated full-page booking view when a vehicle is selected
+  // Dedicated full-page booking view (opens ONLY after clicking CONTINUE TO BOOKING on Service Details Page)
   if (bookingVehicle) {
     return (
       <BikeRentalBookingPage
@@ -144,6 +144,32 @@ export function BikeRentalPage({
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onBookingCreated={onRefreshRentals}
+      />
+    );
+  }
+
+  // Dedicated full-page Service Details Page before booking form
+  if (detailVehicle) {
+    return (
+      <ServiceDetailsPage
+        target={{
+          kind: 'bike',
+          vehicle: detailVehicle,
+          dateLocks,
+          filterStartDate: filterStartDate || undefined,
+          filterReturnDate: filterReturnDate || undefined,
+        }}
+        settings={settings}
+        onBack={() => {
+          setDetailVehicle(null);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onContinue={() => {
+          const target = detailVehicle;
+          setDetailVehicle(null);
+          setBookingVehicle(target);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
       />
     );
   }
@@ -458,8 +484,8 @@ export function BikeRentalPage({
                     <button
                       type="button"
                       onClick={() => {
-                        setInspectingVehicle(vehicle);
-                        setInspectPhotoIdx(0);
+                        setDetailVehicle(vehicle);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
                       className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 hover:border-[#0B2545] text-[#0B2545] text-xs font-bold cursor-pointer transition whitespace-nowrap"
                     >
@@ -469,7 +495,7 @@ export function BikeRentalPage({
                       type="button"
                       disabled={!isAvailable}
                       onClick={() => {
-                        setBookingVehicle(vehicle);
+                        setDetailVehicle(vehicle);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
                       className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#F5B700] hover:bg-[#ffca2c] disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed text-[#0B2545] text-xs font-extrabold cursor-pointer transition"
@@ -588,124 +614,7 @@ export function BikeRentalPage({
         </div>
       </section>
 
-      {/* VEHICLE DETAILS INSPECTOR MODAL */}
-      {inspectingVehicle && (
-        <div
-          className="fixed inset-0 z-50 bg-[#071B33]/75 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setInspectingVehicle(null)}
-        >
-          <div
-            className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto border border-slate-200 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="relative aspect-[16/10] bg-slate-100">
-              <SafeImage
-                src={inspectingVehicle.images?.[inspectPhotoIdx] || inspectingVehicle.images?.[0]}
-                alt={inspectingVehicle.name}
-                className="w-full h-full object-cover"
-              />
-              <button
-                type="button"
-                onClick={() => setInspectingVehicle(null)}
-                aria-label="Close vehicle details"
-                className="absolute top-4 right-4 w-10 h-10 rounded-xl bg-[#0B2545]/85 text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
 
-            {inspectingVehicle.images && inspectingVehicle.images.length > 1 && (
-              <div className="flex gap-2 px-6 pt-4 overflow-x-auto">
-                {inspectingVehicle.images.map((img, i) => (
-                  <button
-                    key={`${img.slice(0, 20)}-${i}`}
-                    type="button"
-                    onClick={() => setInspectPhotoIdx(i)}
-                    className={`w-16 h-12 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer ${
-                      inspectPhotoIdx === i ? 'border-[#F5B700]' : 'border-transparent'
-                    }`}
-                  >
-                    <SafeImage src={img} alt="Vehicle angle" className="w-full h-full object-cover" />
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="p-6 space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#D99B16]">
-                    {inspectingVehicle.brand} · {inspectingVehicle.model} ·{' '}
-                    {VEHICLE_CATEGORY_LABELS[inspectingVehicle.category]}
-                  </p>
-                  <h3 className="font-display text-2xl font-bold text-[#0B2545] mt-0.5">
-                    {inspectingVehicle.name}
-                  </h3>
-                </div>
-                <div className="text-right">
-                  <p className="font-mono-tabular text-xl font-extrabold text-[#0B2545]">
-                    {formatINR(inspectingVehicle.perDayPrice)}/day
-                  </p>
-                  <p className="text-xs font-semibold text-amber-800">
-                    Deposit: {formatINR(inspectingVehicle.securityDeposit)}
-                  </p>
-                </div>
-              </div>
-
-              <p className="text-sm text-slate-600 leading-relaxed">
-                {inspectingVehicle.description}
-              </p>
-
-              {inspectingVehicle.features && inspectingVehicle.features.length > 0 && (
-                <div className="text-xs text-slate-700">
-                  <span className="font-bold text-[#0B2545]">Features: </span>
-                  {inspectingVehicle.features.join(' · ')}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-[#F4F8FC] p-4 rounded-2xl border border-blue-100">
-                <p>
-                  <strong className="text-[#0B2545]">Fuel Policy:</strong> {inspectingVehicle.fuelPolicy}
-                </p>
-                <p>
-                  <strong className="text-[#0B2545]">Helmets:</strong> {inspectingVehicle.helmetAvailability}
-                </p>
-                <p>
-                  <strong className="text-[#0B2545]">Pickup Desk:</strong> {inspectingVehicle.pickupLocation}
-                </p>
-                <p>
-                  <strong className="text-[#0B2545]">Min Age &amp; Docs:</strong> {inspectingVehicle.minAge}+ yrs ·{' '}
-                  {inspectingVehicle.requiresDrivingLicence ? 'Valid DL Mandatory' : 'ID Required'}
-                </p>
-              </div>
-
-              <div className="flex justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setInspectingVehicle(null)}
-                  className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  disabled={inspectingVehicle.availabilityStatus !== 'available'}
-                  onClick={() => {
-                    const target = inspectingVehicle;
-                    setInspectingVehicle(null);
-                    setBookingVehicle(target);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#F5B700] hover:bg-[#ffca2c] text-[#0B2545] text-xs font-extrabold cursor-pointer"
-                >
-                  Proceed to Book {inspectingVehicle.name}
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* TRACK BIKE RENTAL BOOKING MODAL */}
       {showTracker && (

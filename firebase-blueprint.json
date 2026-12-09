@@ -12,6 +12,22 @@
       },
       "required": ["email", "name", "role", "createdAt"]
     },
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Phone-authenticated customer profile linked strictly to Firebase Auth UID and verified mobile number",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "minLength": 6, "maxLength": 128 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$", "maxLength": 10 },
+        "phoneE164": { "type": "string", "pattern": "^\\+[0-9]{10,15}$", "maxLength": 16 },
+        "name": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "disabled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "mobile", "phoneE164", "name", "status", "createdAt", "lastLoginAt", "updatedAt"]
+    },
     "WebsiteSettings": {
       "title": "WebsiteSettings",
       "description": "Admin-managed public website configuration, owner details, contact details, payment UPI settings, and policies",
@@ -121,6 +137,9 @@
         "inclusions": { "type": "array" },
         "exclusions": { "type": "array" },
         "duration": { "type": "string", "maxLength": 100 },
+        "location": { "type": "string", "maxLength": 250 },
+        "videoUrl": { "type": "string", "maxLength": 2000 },
+        "bookingConditions": { "type": "string", "maxLength": 3000 },
         "sortOrder": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -179,6 +198,7 @@
       "properties": {
         "bookingId": { "type": "string", "pattern": "^RSSC-[0-9]{4}-[A-Z0-9]{5,10}$", "maxLength": 32 },
         "lookupKey": { "type": "string", "pattern": "^[a-f0-9]{64}$", "maxLength": 64 },
+        "customerUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "serviceId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "serviceName": { "type": "string", "maxLength": 120 },
         "serviceCategory": { "type": "string", "enum": ["adventure", "spiritual", "transport"] },
@@ -525,6 +545,7 @@
       "properties": {
         "bookingId": { "type": "string", "pattern": "^RSBR-[0-9]{4}-[A-Z0-9]{5,10}$", "maxLength": 32 },
         "lookupKey": { "type": "string", "pattern": "^[a-f0-9]{64}$", "maxLength": 64 },
+        "customerUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "vehicleId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "vehicleName": { "type": "string", "maxLength": 120 },
         "vehicleBrand": { "type": "string", "maxLength": 80 },
@@ -734,13 +755,20 @@
         "description": { "type": "string", "maxLength": 3000 },
         "bedDetails": { "type": "string", "maxLength": 160 },
         "pricePerNight": { "type": "number" },
+        "weekendPrice": { "type": "number" },
+        "seasonalPrice": { "type": "number" },
+        "seasonalPriceActive": { "type": "boolean" },
+        "specialDiscountPercent": { "type": "number" },
+        "extraGuestCharge": { "type": "number" },
         "additionalCharges": { "type": "number" },
         "totalRooms": { "type": "number" },
+        "maintenanceRooms": { "type": "number" },
         "maxGuestsPerRoom": { "type": "number" },
         "checkInTime": { "type": "string", "maxLength": 40 },
         "checkOutTime": { "type": "string", "maxLength": 40 },
         "location": { "type": "string", "maxLength": 250 },
         "facilities": { "type": "object" },
+        "otherFacilities": { "type": "array" },
         "roomRules": { "type": "string", "maxLength": 4000 },
         "availabilityStatus": { "type": "string", "enum": ["available", "unavailable", "maintenance"] },
         "active": { "type": "boolean" },
@@ -791,6 +819,7 @@
       "properties": {
         "bookingId": { "type": "string", "pattern": "^RSRM-[0-9]{4}-[A-Z0-9]{5,10}$", "maxLength": 32 },
         "lookupKey": { "type": "string", "pattern": "^[a-f0-9]{64}$", "maxLength": 64 },
+        "customerUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "roomId": { "type": "string", "maxLength": 128 },
         "roomName": { "type": "string", "maxLength": 120 },
         "roomCategory": { "type": "string", "enum": ["single_room", "double_bed_room", "family_room", "deluxe_room", "ac_room", "non_ac_room"] },
@@ -1019,6 +1048,10 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Authorized admin records"
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/CustomerProfile" },
+      "description": "Private phone-authenticated customer profile records (owner read/write + admin read)"
     },
     "/website_settings/{settingId}": {
       "schema": { "$ref": "#/entities/WebsiteSettings" },

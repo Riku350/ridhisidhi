@@ -344,10 +344,15 @@ export function RoomBookingPage({
                       className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
                       loading="lazy"
                     />
-                    <div className="absolute top-3.5 left-3.5 flex flex-wrap gap-1.5">
+                    <div className="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between gap-1.5">
                       <span className="px-2.5 py-1 rounded-xl bg-[#0B2545]/90 text-white text-[11px] font-bold backdrop-blur-xs">
                         {ROOM_CATEGORY_LABELS[room.category]}
                       </span>
+                      {room.specialDiscountPercent && room.specialDiscountPercent > 0 ? (
+                        <span className="px-2.5 py-1 rounded-xl bg-[#F5B700] text-[#0B2545] text-[11px] font-extrabold shadow-xs">
+                          {room.specialDiscountPercent}% OFF
+                        </span>
+                      ) : null}
                     </div>
                     <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2">
                       <span
@@ -383,9 +388,15 @@ export function RoomBookingPage({
                       </div>
                       <div className="text-right shrink-0">
                         <div className="text-xl font-extrabold text-[#0B2545]">
-                          {formatINR(room.pricePerNight)}
+                          {formatINR(
+                            room.seasonalPriceActive && room.seasonalPrice && room.seasonalPrice > 0
+                              ? room.seasonalPrice
+                              : room.pricePerNight,
+                          )}
                         </div>
-                        <div className="text-[10px] font-semibold text-slate-500">per night</div>
+                        <div className="text-[10px] font-semibold text-slate-500">
+                          {room.seasonalPriceActive && room.seasonalPrice ? 'seasonal / night' : 'per night'}
+                        </div>
                       </div>
                     </div>
 

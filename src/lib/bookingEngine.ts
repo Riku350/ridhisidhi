@@ -558,8 +558,14 @@ export interface RoomPrepareInput {
   guests: number;
   roomsBooked: number;
   totalRooms: number;
+  maintenanceRooms?: number;
   maxGuestsPerRoom: number;
   pricePerNight: number;
+  weekendPrice?: number;
+  seasonalPrice?: number;
+  seasonalPriceActive?: boolean;
+  specialDiscountPercent?: number;
+  extraGuestCharge?: number;
   additionalCharges: number;
   paymentOption: 'full' | 'advance';
   allowPartialPayment: boolean;
@@ -633,8 +639,14 @@ async function prepareRoomBookingLocally(payload: RoomPrepareInput): Promise<Roo
   if (stayNights.length < 1 || stayNights.length > 60) {
     throw new Error('Room stay duration must be between 1 and 60 nights.');
   }
-  if (payload.roomsBooked < 1 || payload.roomsBooked > payload.totalRooms) {
-    throw new Error(`You can book between 1 and ${payload.totalRooms} room(s) of this type.`);
+  const maintenanceRooms = Math.max(0, Math.floor(Number(payload.maintenanceRooms) || 0));
+  const effectiveTotalRooms = Math.max(0, payload.totalRooms - maintenanceRooms);
+
+  if (effectiveTotalRooms < 1) {
+    throw new Error('All units of this room are currently under maintenance.');
+  }
+  if (payload.roomsBooked < 1 || payload.roomsBooked > effectiveTotalRooms) {
+    throw new Error(`You can book between 1 and ${effectiveTotalRooms} room(s) of this type.`);
   }
   const maxAllowedGuests = payload.maxGuestsPerRoom * payload.roomsBooked;
   if (payload.guests < 1 || payload.guests > maxAllowedGuests) {
@@ -657,7 +669,7 @@ async function prepareRoomBookingLocally(payload: RoomPrepareInput): Promise<Roo
   }
 
   const unavailableDates: string[] = [];
-  let minAvailableAcrossStay = payload.totalRooms;
+  let minAvailableAcrossStay = effectiveTotalRooms;
   const allocatedSlots: Array<{ id: string; roomId: string; date: string; unitNumber: number }> = [];
 
   for (const nightDate of stayNights) {
@@ -668,7 +680,7 @@ async function prepareRoomBookingLocally(payload: RoomPrepareInput): Promise<Roo
     }
     const takenUnits = occupiedUnitsByDate.get(nightDate) || new Set<number>();
     const freeUnits: number[] = [];
-    for (let u = 1; u <= payload.totalRooms; u += 1) {
+    for (let u = 1; u <= effectiveTotalRooms; u += 1) {
       if (!takenUnits.has(u)) freeUnits.push(u);
     }
     minAvailableAcrossStay = Math.min(minAvailableAcrossStay, freeUnits.length);
@@ -696,19 +708,46 @@ async function prepareRoomBookingLocally(payload: RoomPrepareInput): Promise<Roo
   }
 
   const nights = stayNights.length;
-  const roomCharges = Math.round(Math.max(0, payload.pricePerNight) * nights * payload.roomsBooked);
-  const additionalCharges = Math.round(Math.max(0, payload.additionalCharges) * payload.roomsBooked);
-
-  let discountAmount = 0;
-  const cleanOffer = sanitizeOfferForTransport(payload.offer);
-  if (cleanOffer && roomCharges + additionalCharges >= cleanOffer.minBookingAmount) {
-    if (cleanOffer.discountType === 'percentage') {
-      discountAmount = Math.round(((roomCharges + additionalCharges) * Math.min(cleanOffer.discountValue, 90)) / 100);
+  const baseNightPrice = Math.max(0, Number(payload.pricePerNight) || 0);
+  const weekendPrice = Math.max(0, Number(payload.weekendPrice) || 0);
+  const seasonalPrice = Math.max(0, Number(payload.seasonalPrice) || 0);
+  const seasonalActive = Boolean(payload.seasonalPriceActive && seasonalPrice > 0);
+  let perRoomStayTotal = 0;
+  for (const nightDate of stayNights) {
+    const day = new Date(`${nightDate}T00:00:00Z`).getUTCDay();
+    const isWeekend = day === 5 || day === 6;
+    if (seasonalActive) {
+      perRoomStayTotal += seasonalPrice;
+    } else if (isWeekend && weekendPrice > 0) {
+      perRoomStayTotal += weekendPrice;
     } else {
-      discountAmount = Math.round(Math.min(cleanOffer.discountValue, roomCharges + additionalCharges));
+      perRoomStayTotal += baseNightPrice;
+    }
+  }
+  const roomCharges = Math.round(perRoomStayTotal * payload.roomsBooked);
+
+  const extraGuestCharge = Math.max(0, Number(payload.extraGuestCharge) || 0);
+  const baseGuestsPerRoom = Math.min(2, Math.max(1, payload.maxGuestsPerRoom));
+  const extraGuests = extraGuestCharge > 0 ? Math.max(0, payload.guests - baseGuestsPerRoom * payload.roomsBooked) : 0;
+  const extraGuestCharges = Math.round(extraGuests * extraGuestCharge * nights);
+  const additionalCharges =
+    Math.round(Math.max(0, payload.additionalCharges) * payload.roomsBooked) + extraGuestCharges;
+
+  const specialPct = Math.max(0, Math.min(90, Number(payload.specialDiscountPercent) || 0));
+  const specialDiscount = specialPct > 0 ? Math.round((roomCharges * specialPct) / 100) : 0;
+  const afterSpecial = Math.max(0, roomCharges + additionalCharges - specialDiscount);
+
+  let promoDiscount = 0;
+  const cleanOffer = sanitizeOfferForTransport(payload.offer);
+  if (cleanOffer && afterSpecial >= cleanOffer.minBookingAmount) {
+    if (cleanOffer.discountType === 'percentage') {
+      promoDiscount = Math.round((afterSpecial * Math.min(cleanOffer.discountValue, 90)) / 100);
+    } else {
+      promoDiscount = Math.round(Math.min(cleanOffer.discountValue, afterSpecial));
     }
   }
 
+  const discountAmount = specialDiscount + promoDiscount;
   const totalAmount = Math.max(0, roomCharges + additionalCharges - discountAmount);
   const advancePercent =
     typeof payload.advancePaymentPercent === 'number' &&

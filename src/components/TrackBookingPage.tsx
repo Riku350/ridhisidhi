@@ -41,6 +41,8 @@ import { buildWhatsAppLink, formatINR } from '../lib/utils';
 import { generateBrandPdf, PDF_TEMPLATE_OPTIONS } from '../lib/pdfTemplates';
 import { generateBikeRentalPdf } from '../lib/bikeRentalPdf';
 import { fromRoomLookupRecord, printRoomBookingPdf } from '../lib/roomBookingPdf';
+import { useCustomerAuth } from '../lib/customerAuth';
+import { MyBookingsSection } from './MyBookingsSection';
 
 interface TrackBookingPageProps {
   settings: WebsiteSettings;
@@ -49,6 +51,8 @@ interface TrackBookingPageProps {
   rooms?: RoomItem[];
   prefillBookingId?: string;
   prefillMobile?: string;
+  onGoToLogin?: () => void;
+  onExploreServices?: () => void;
 }
 
 const STANDARD_STEPS: BookingStatus[] = [
@@ -72,9 +76,12 @@ export function TrackBookingPage({
   rooms = [],
   prefillBookingId = '',
   prefillMobile = '',
+  onGoToLogin,
+  onExploreServices,
 }: TrackBookingPageProps) {
+  const { isCustomerSignedIn, verifiedMobile10 } = useCustomerAuth();
   const [bookingId, setBookingId] = useState(prefillBookingId);
-  const [mobile, setMobile] = useState(prefillMobile);
+  const [mobile, setMobile] = useState(prefillMobile || verifiedMobile10);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<BookingLookupRecord | null>(null);
@@ -135,8 +142,10 @@ export function TrackBookingPage({
       setBookingId(prefillBookingId);
       setMobile(prefillMobile);
       void runLookup(prefillBookingId, prefillMobile);
+    } else if (isCustomerSignedIn && verifiedMobile10 && !mobile) {
+      setMobile(verifiedMobile10);
     }
-  }, [prefillBookingId, prefillMobile]);
+  }, [prefillBookingId, prefillMobile, isCustomerSignedIn, verifiedMobile10]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,20 +167,36 @@ export function TrackBookingPage({
     <section className="max-w-4xl mx-auto px-4 sm:px-6 py-10 sm:py-14 space-y-8">
       <div className="bg-gradient-to-r from-[#0B2545] to-[#134074] rounded-3xl p-6 sm:p-8 text-white shadow-md">
         <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#F5B700]">
-          My Booking & Live Status
+          My Bookings &amp; Live Status
         </p>
         <h1 className="font-display text-2xl sm:text-4xl font-bold mt-1 tracking-tight">
-          Track Your Booking
+          {isCustomerSignedIn ? 'My Bookings' : 'My Bookings & Tracker'}
         </h1>
         <p className="mt-2 text-sm sm:text-base text-slate-200 max-w-2xl leading-relaxed">
-          Enter your Booking ID and registered mobile number to view real-time payment verification, booking confirmation, and download branded PDF documents.
+          {isCustomerSignedIn
+            ? 'All bookings linked to your verified mobile number appear below. You can also look up an earlier guest Booking ID anytime.'
+            : 'Login with your mobile number OTP to view all your bookings automatically, or enter any Booking ID below.'}
         </p>
       </div>
 
-      <form
-        onSubmit={handleSubmit}
-        className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs grid grid-cols-1 md:grid-cols-12 gap-4 items-end"
-      >
+      {/* Authenticated Customer My Bookings Section */}
+      <MyBookingsSection
+        settings={settings}
+        services={services}
+        rentalVehicles={rentalVehicles}
+        rooms={rooms}
+        onGoToLogin={() => onGoToLogin?.()}
+        onExploreServices={onExploreServices}
+      />
+
+      <div className="pt-2 space-y-3">
+        <h2 className="font-display text-lg font-bold text-[#0B2545]">
+          Track by Booking ID
+        </h2>
+        <form
+          onSubmit={handleSubmit}
+          className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs grid grid-cols-1 md:grid-cols-12 gap-4 items-end"
+        >
         <div className="md:col-span-5">
           <label className="block text-xs font-bold uppercase tracking-wider text-[#0B2545] mb-1.5">
             Booking ID *
@@ -209,6 +234,7 @@ export function TrackBookingPage({
           </button>
         </div>
       </form>
+      </div>
 
       {error && (
         <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center gap-3 text-sm text-rose-800">

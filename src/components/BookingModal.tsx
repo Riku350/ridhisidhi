@@ -35,6 +35,7 @@ import {
 import { FileUploadField } from './FileUploadField';
 import { PremiumPaymentView } from './PremiumPaymentView';
 import { WhatsAppAppSelectorModal } from './bikeRental/WhatsAppAppSelectorModal';
+import { useCustomerAuth } from '../lib/customerAuth';
 
 interface BookingModalProps {
   isOpen?: boolean;
@@ -98,14 +99,15 @@ export function BookingModal({
 }: BookingModalProps) {
   const activeServices = useMemo(() => services.filter((s) => s.active), [services]);
   const minDate = todayIso();
+  const { isCustomerSignedIn, verifiedMobile10, customerProfile } = useCustomerAuth();
 
   const [step, setStep] = useState<SimpleStep>('details');
   const [selectedServiceId, setSelectedServiceId] = useState<string>('');
   const [selectedPackageId, setSelectedPackageId] = useState<string>('');
 
   // Common simple fields (ONLY what is needed)
-  const [customerName, setCustomerName] = useState('');
-  const [mobile, setMobile] = useState('');
+  const [customerName, setCustomerName] = useState(customerProfile?.name || '');
+  const [mobile, setMobile] = useState(verifiedMobile10 || '');
   const [bookingDate, setBookingDate] = useState(minDate);
   const [endDate, setEndDate] = useState(addDaysIso(minDate, 1));
   const [persons, setPersons] = useState(1);
@@ -154,8 +156,8 @@ export function BookingModal({
     setStep('details');
     setSelectedServiceId(svc?.id || '');
     setSelectedPackageId(initialPackage?.id || '');
-    setCustomerName('');
-    setMobile('');
+    setCustomerName(customerProfile?.name || '');
+    setMobile(verifiedMobile10 || '');
     setBookingDate(startDateVal);
     setEndDate(addDaysIso(startDateVal, 1));
     setPersons(personsVal);
@@ -175,6 +177,15 @@ export function BookingModal({
     setError('');
     setIdempotencyKey(`bk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
   }, [isOpen, initialService, initialPackage, initialDate, initialPersons, activeServices, minDate]);
+
+  useEffect(() => {
+    if (isCustomerSignedIn && verifiedMobile10 && !mobile) {
+      setMobile(verifiedMobile10);
+    }
+    if (isCustomerSignedIn && customerProfile?.name && !customerName) {
+      setCustomerName(customerProfile.name);
+    }
+  }, [isCustomerSignedIn, verifiedMobile10, customerProfile?.name]);
 
   const service = useMemo(
     () => activeServices.find((s) => s.id === selectedServiceId) || activeServices[0] || null,

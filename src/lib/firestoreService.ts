@@ -28,6 +28,10 @@ import {
   DEFAULT_SETTINGS,
 } from './defaults';
 import { computeLookupHashWithFallback } from './bookingEngine';
+import {
+  getActiveCustomerUid,
+  syncCustomerNameFromBookingBestEffort,
+} from './customerAuth';
 import type {
   BookingLookupRecord,
   BookingRecord,
@@ -359,9 +363,11 @@ export async function submitCustomerBooking(input: SubmitBookingInput): Promise<
     });
   }
 
+  const customerUid = getActiveCustomerUid();
   const bookingPayload = stripUndefined({
     bookingId: input.bookingId,
     lookupKey: input.lookupKey,
+    customerUid,
     serviceId: input.service.id,
     serviceName: input.service.name.slice(0, 120),
     serviceCategory: input.service.category,
@@ -492,6 +498,7 @@ export async function submitCustomerBooking(input: SubmitBookingInput): Promise<
     }
 
     await batch.commit();
+    void syncCustomerNameFromBookingBestEffort(input.customerName);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `bookings/${input.bookingId}`);
   }
@@ -831,6 +838,9 @@ export async function adminSaveService(service: ServiceItem): Promise<void> {
     inclusions: (service.inclusions || []).filter(Boolean).slice(0, 20),
     exclusions: (service.exclusions || []).filter(Boolean).slice(0, 20),
     duration: (service.duration || '').trim().slice(0, 100),
+    location: (service.location || '').trim().slice(0, 250) || undefined,
+    videoUrl: (service.videoUrl || '').trim().slice(0, 2000) || undefined,
+    bookingConditions: (service.bookingConditions || '').trim().slice(0, 3000) || undefined,
     sortOrder: Math.max(0, Math.min(999, Number(service.sortOrder) || 1)),
     updatedAt: serverTimestamp(),
   });

@@ -35,6 +35,7 @@ import { buildWhatsAppLink, formatINR } from '../lib/utils';
 import { generateBrandPdf } from '../lib/pdfTemplates';
 import { PremiumPaymentView } from './PremiumPaymentView';
 import { useToast } from './Toast';
+import { useCustomerAuth } from '../lib/customerAuth';
 
 interface BungeeBookingModalProps {
   initialActivity: BungeeActivityItem;
@@ -76,6 +77,7 @@ export function BungeeBookingModal({
   onTrackBooking,
 }: BungeeBookingModalProps) {
   const { notify } = useToast();
+  const { isCustomerSignedIn, verifiedMobile10, customerProfile } = useCustomerAuth();
   const todayIso = useMemo(() => getTodayIso(), []);
   const activeList = useMemo(
     () => allActivities.filter((a) => a.active),
@@ -96,8 +98,8 @@ export function BungeeBookingModal({
   const blockedSet = useMemo(() => new Set(config.blockedDates || []), [config.blockedDates]);
 
   // Short & easy customer fields
-  const [customerName, setCustomerName] = useState('');
-  const [mobile, setMobile] = useState('');
+  const [customerName, setCustomerName] = useState(customerProfile?.name || '');
+  const [mobile, setMobile] = useState(verifiedMobile10 || '');
   const [bookingDate, setBookingDate] = useState(todayIso);
   const [participants, setParticipants] = useState(1); // For couple: number of couple packages (1 couple = 2 guests)
   const [cabSlot, setCabSlot] = useState(cabSlots[0]);
@@ -132,6 +134,15 @@ export function BungeeBookingModal({
     setParticipants(1);
     setFormError('');
   }, [selectedActivityId]);
+
+  useEffect(() => {
+    if (isCustomerSignedIn && verifiedMobile10 && !mobile) {
+      setMobile(verifiedMobile10);
+    }
+    if (isCustomerSignedIn && customerProfile?.name && !customerName) {
+      setCustomerName(customerProfile.name);
+    }
+  }, [isCustomerSignedIn, verifiedMobile10, customerProfile?.name]);
 
   const isSelectedDateBlocked = Boolean(bookingDate && blockedSet.has(bookingDate));
 

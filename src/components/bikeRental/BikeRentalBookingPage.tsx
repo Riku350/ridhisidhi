@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -53,6 +53,7 @@ import { PremiumPaymentView } from '../PremiumPaymentView';
 import { SafeImage } from '../SafeImage';
 import { WhatsAppAppSelectorModal } from './WhatsAppAppSelectorModal';
 import { useToast } from '../Toast';
+import { useCustomerAuth } from '../../lib/customerAuth';
 
 interface BikeRentalBookingPageProps {
   vehicles: RentalVehicle[];
@@ -92,6 +93,7 @@ export function BikeRentalBookingPage({
   onBookingCreated,
 }: BikeRentalBookingPageProps) {
   const { notify } = useToast();
+  const { isCustomerSignedIn, verifiedMobile10, customerProfile } = useCustomerAuth();
   const availableVehicles = useMemo(
     () => vehicles.filter((v) => v.active && v.availabilityStatus === 'available'),
     [vehicles]
@@ -104,10 +106,20 @@ export function BikeRentalBookingPage({
   );
 
   // Customer Details
-  const [customerName, setCustomerName] = useState('');
-  const [mobile, setMobile] = useState('');
+  const [customerName, setCustomerName] = useState(customerProfile?.name || '');
+  const [mobile, setMobile] = useState(verifiedMobile10 || '');
   const [sameAsMobile, setSameAsMobile] = useState(true);
-  const [whatsapp, setWhatsapp] = useState('');
+  const [whatsapp, setWhatsapp] = useState(verifiedMobile10 || '');
+
+  useEffect(() => {
+    if (isCustomerSignedIn && verifiedMobile10 && !mobile) {
+      setMobile(verifiedMobile10);
+      if (sameAsMobile) setWhatsapp(verifiedMobile10);
+    }
+    if (isCustomerSignedIn && customerProfile?.name && !customerName) {
+      setCustomerName(customerProfile.name);
+    }
+  }, [isCustomerSignedIn, verifiedMobile10, customerProfile?.name, sameAsMobile]);
   const [email, setEmail] = useState('');
   const [riderAge, setRiderAge] = useState('22');
   const [currentAddress, setCurrentAddress] = useState('');

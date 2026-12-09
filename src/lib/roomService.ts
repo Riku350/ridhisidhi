@@ -18,6 +18,10 @@ import {
   computeLookupHashWithFallback,
   prepareRoomBookingWithFallback,
 } from './bookingEngine';
+import {
+  getActiveCustomerUid,
+  syncCustomerNameFromBookingBestEffort,
+} from './customerAuth';
 import type {
   Offer,
   PaymentStatus,
@@ -125,10 +129,144 @@ export interface RoomAvailabilityResult {
   reason?: string;
 }
 
+export function getEffectiveTotalRooms(room: Pick<RoomItem, 'totalRooms' | 'maintenanceRooms'>): number {
+  const total = Math.max(0, Math.floor(Number(room.totalRooms) || 0));
+  const maint = Math.max(0, Math.floor(Number(room.maintenanceRooms) || 0));
+  return Math.max(0, total - maint);
+}
+
+export interface RoomPricingBreakdown {
+  nights: number;
+  weekendNights: number;
+  seasonalApplied: boolean;
+  effectiveNightlyAvg: number;
+  roomCharges: number;
+  extraGuests: number;
+  extraGuestCharges: number;
+  baseAdditionalCharges: number;
+  additionalCharges: number;
+  specialDiscountAmount: number;
+  promoDiscountAmount: number;
+  discountAmount: number;
+  totalAmount: number;
+  advancePayment: number;
+  remainingAmount: number;
+  effectiveOption: 'full' | 'advance';
+}
+
+export function calculateRoomStayPricing(params: {
+  room: Pick<
+    RoomItem,
+    | 'pricePerNight'
+    | 'weekendPrice'
+    | 'seasonalPrice'
+    | 'seasonalPriceActive'
+    | 'specialDiscountPercent'
+    | 'extraGuestCharge'
+    | 'additionalCharges'
+    | 'maxGuestsPerRoom'
+  >;
+  stayNights: string[];
+  roomsBooked: number;
+  guests: number;
+  appliedOffer?: Offer | null;
+  paymentOption: 'full' | 'advance';
+  allowPartialPayment: boolean;
+  advancePaymentPercent: number;
+}): RoomPricingBreakdown {
+  const { room, stayNights, roomsBooked, guests, appliedOffer } = params;
+  const nights = Math.max(1, stayNights.length || 1);
+  const safeRooms = Math.max(1, roomsBooked || 1);
+  const baseRate = Math.max(0, Number(room.pricePerNight) || 0);
+  const weekendRate = Math.max(0, Number(room.weekendPrice) || 0);
+  const seasonalRate = Math.max(0, Number(room.seasonalPrice) || 0);
+  const seasonalApplied = Boolean(room.seasonalPriceActive && seasonalRate > 0);
+
+  let perRoomStayTotal = 0;
+  let weekendNights = 0;
+
+  if (stayNights.length > 0) {
+    for (const isoDate of stayNights) {
+      const d = new Date(`${isoDate}T00:00:00Z`);
+      const day = d.getUTCDay(); // 5 = Friday, 6 = Saturday
+      const isWeekend = day === 5 || day === 6;
+      if (isWeekend) weekendNights += 1;
+
+      if (seasonalApplied) {
+        perRoomStayTotal += seasonalRate;
+      } else if (isWeekend && weekendRate > 0) {
+        perRoomStayTotal += weekendRate;
+      } else {
+        perRoomStayTotal += baseRate;
+      }
+    }
+  } else {
+    perRoomStayTotal = (seasonalApplied ? seasonalRate : baseRate) * nights;
+  }
+
+  const roomCharges = Math.round(perRoomStayTotal * safeRooms);
+  const effectiveNightlyAvg = Math.round(perRoomStayTotal / nights);
+
+  const extraGuestRate = Math.max(0, Number(room.extraGuestCharge) || 0);
+  const baseGuestsPerRoom = Math.min(2, Math.max(1, Number(room.maxGuestsPerRoom) || 2));
+  const includedGuests = baseGuestsPerRoom * safeRooms;
+  const extraGuests = extraGuestRate > 0 ? Math.max(0, guests - includedGuests) : 0;
+  const extraGuestCharges = Math.round(extraGuests * extraGuestRate * nights);
+
+  const baseAdditionalCharges = Math.round(Math.max(0, Number(room.additionalCharges) || 0) * safeRooms);
+  const additionalCharges = baseAdditionalCharges + extraGuestCharges;
+
+  const specialPct = Math.max(0, Math.min(90, Number(room.specialDiscountPercent) || 0));
+  const specialDiscountAmount = specialPct > 0 ? Math.round((roomCharges * specialPct) / 100) : 0;
+
+  const afterSpecial = Math.max(0, roomCharges + additionalCharges - specialDiscountAmount);
+  let promoDiscountAmount = 0;
+  if (appliedOffer && afterSpecial >= appliedOffer.minBookingAmount) {
+    promoDiscountAmount =
+      appliedOffer.discountType === 'percentage'
+        ? Math.round((afterSpecial * Math.min(appliedOffer.discountValue, 90)) / 100)
+        : Math.round(Math.min(appliedOffer.discountValue, afterSpecial));
+  }
+
+  const discountAmount = specialDiscountAmount + promoDiscountAmount;
+  const totalAmount = Math.max(0, roomCharges + additionalCharges - discountAmount);
+
+  const allowAdvance =
+    params.allowPartialPayment &&
+    params.advancePaymentPercent > 0 &&
+    params.advancePaymentPercent < 100;
+  const effectiveOption: 'full' | 'advance' =
+    params.paymentOption === 'advance' && allowAdvance ? 'advance' : 'full';
+  const advancePayment =
+    effectiveOption === 'advance' && totalAmount > 0
+      ? Math.max(1, Math.round((totalAmount * params.advancePaymentPercent) / 100))
+      : totalAmount;
+  const remainingAmount = Math.max(0, totalAmount - advancePayment);
+
+  return {
+    nights,
+    weekendNights,
+    seasonalApplied,
+    effectiveNightlyAvg,
+    roomCharges,
+    extraGuests,
+    extraGuestCharges,
+    baseAdditionalCharges,
+    additionalCharges,
+    specialDiscountAmount,
+    promoDiscountAmount,
+    discountAmount,
+    totalAmount,
+    advancePayment,
+    remainingAmount,
+    effectiveOption,
+  };
+}
+
 /**
  * Pure real-inventory calculation: NEVER fabricates availability.
  * A room's availability across [checkInDate, checkOutDate) is the minimum across all stay nights of:
- *   room.totalRooms - bookedUnitsOnThatNight (or 0 if admin blocked or room unavailable).
+ *   (room.totalRooms - room.maintenanceRooms) - bookedUnitsOnThatNight (or 0 if admin blocked or room unavailable).
  */
 export function computeRoomAvailabilityForRange(
   room: RoomItem,
@@ -137,7 +275,9 @@ export function computeRoomAvailabilityForRange(
   checkOutDate: string,
   requestedRooms = 1,
 ): RoomAvailabilityResult {
-  if (!room.active || room.availabilityStatus !== 'available') {
+  const effectiveTotal = getEffectiveTotalRooms(room);
+
+  if (!room.active || room.availabilityStatus !== 'available' || effectiveTotal <= 0) {
     return {
       nights: 0,
       stayNights: [],
@@ -145,7 +285,7 @@ export function computeRoomAvailabilityForRange(
       isAvailable: false,
       blockedDates: [],
       reason:
-        room.availabilityStatus === 'maintenance'
+        room.availabilityStatus === 'maintenance' || effectiveTotal <= 0
           ? 'Under Maintenance'
           : 'Currently Unavailable',
     };
@@ -156,7 +296,7 @@ export function computeRoomAvailabilityForRange(
     return {
       nights: 0,
       stayNights: [],
-      availableRooms: room.totalRooms,
+      availableRooms: effectiveTotal,
       isAvailable: true,
       blockedDates: [],
     };
@@ -164,7 +304,7 @@ export function computeRoomAvailabilityForRange(
 
   const roomAllocations = allocations.filter((a) => a.roomId === room.id);
   const blockedDates: string[] = [];
-  let minFree = room.totalRooms;
+  let minFree = effectiveTotal;
 
   for (const night of stayNights) {
     const nightItems = roomAllocations.filter((a) => a.date === night);
@@ -175,9 +315,11 @@ export function computeRoomAvailabilityForRange(
       continue;
     }
     const occupiedUnits = new Set(
-      nightItems.filter((a) => a.source === 'booking' && a.unitNumber >= 1).map((a) => a.unitNumber),
+      nightItems
+        .filter((a) => a.source === 'booking' && a.unitNumber >= 1 && a.unitNumber <= effectiveTotal)
+        .map((a) => a.unitNumber),
     );
-    const freeCount = Math.max(0, room.totalRooms - occupiedUnits.size);
+    const freeCount = Math.max(0, effectiveTotal - occupiedUnits.size);
     if (freeCount < requestedRooms) {
       blockedDates.push(night);
     }
@@ -264,13 +406,29 @@ function normalizeRoomDoc(id: string, raw: Record<string, unknown>): RoomItem {
     description: String(raw.description || ''),
     bedDetails: String(raw.bedDetails || '1 Double Bed'),
     pricePerNight: typeof raw.pricePerNight === 'number' ? raw.pricePerNight : 0,
+    weekendPrice: typeof raw.weekendPrice === 'number' && raw.weekendPrice > 0 ? raw.weekendPrice : undefined,
+    seasonalPrice: typeof raw.seasonalPrice === 'number' && raw.seasonalPrice > 0 ? raw.seasonalPrice : undefined,
+    seasonalPriceActive: Boolean(raw.seasonalPriceActive),
+    specialDiscountPercent:
+      typeof raw.specialDiscountPercent === 'number' && raw.specialDiscountPercent > 0
+        ? Math.min(90, raw.specialDiscountPercent)
+        : undefined,
+    extraGuestCharge:
+      typeof raw.extraGuestCharge === 'number' && raw.extraGuestCharge > 0 ? raw.extraGuestCharge : undefined,
     additionalCharges: typeof raw.additionalCharges === 'number' ? raw.additionalCharges : 0,
     totalRooms: typeof raw.totalRooms === 'number' && raw.totalRooms >= 1 ? raw.totalRooms : 1,
+    maintenanceRooms:
+      typeof raw.maintenanceRooms === 'number' && raw.maintenanceRooms > 0
+        ? Math.floor(raw.maintenanceRooms)
+        : 0,
     maxGuestsPerRoom: typeof raw.maxGuestsPerRoom === 'number' && raw.maxGuestsPerRoom >= 1 ? raw.maxGuestsPerRoom : 2,
     checkInTime: String(raw.checkInTime || '12:00 PM'),
     checkOutTime: String(raw.checkOutTime || '11:00 AM'),
     location: String(raw.location || 'Near Paidal Marg, Laxman Jhula, Rishikesh'),
     facilities,
+    otherFacilities: Array.isArray(raw.otherFacilities)
+      ? raw.otherFacilities.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 20)
+      : [],
     roomRules: typeof raw.roomRules === 'string' ? raw.roomRules : DEFAULT_ROOM_RULES,
     availabilityStatus: (raw.availabilityStatus as RoomItem['availabilityStatus']) || 'available',
     active: raw.active !== false,
@@ -324,8 +482,14 @@ export interface PrepareRoomBookingPayload {
   guests: number;
   roomsBooked: number;
   totalRooms: number;
+  maintenanceRooms?: number;
   maxGuestsPerRoom: number;
   pricePerNight: number;
+  weekendPrice?: number;
+  seasonalPrice?: number;
+  seasonalPriceActive?: boolean;
+  specialDiscountPercent?: number;
+  extraGuestCharge?: number;
   additionalCharges: number;
   paymentOption: 'full' | 'advance';
   allowPartialPayment: boolean;
@@ -424,12 +588,15 @@ export async function submitRoomBooking(input: SubmitRoomBookingInput): Promise<
 
   const batch = writeBatch(db);
 
+  const customerUid = getActiveCustomerUid();
+
   // 1. Private Room Booking record
   batch.set(
     doc(db, 'room_bookings', bookingId),
     stripUndefined({
       bookingId,
       lookupKey,
+      customerUid,
       roomId: room.id,
       roomName: room.name,
       roomCategory: room.category,
@@ -511,6 +678,7 @@ export async function submitRoomBooking(input: SubmitRoomBookingInput): Promise<
 
   try {
     await batch.commit();
+    void syncCustomerNameFromBookingBestEffort(input.customerName);
   } catch (err) {
     console.error('Room booking commit failed:', err);
     // Check whether an actual slot allocation conflict occurred rather than masking validation errors

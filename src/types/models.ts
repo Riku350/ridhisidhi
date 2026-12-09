@@ -134,6 +134,9 @@ export interface ServiceItem {
   inclusions: string[];
   exclusions: string[];
   duration: string;
+  location?: string;
+  videoUrl?: string;
+  bookingConditions?: string;
   sortOrder: number;
   updatedAt?: unknown;
 }
@@ -237,10 +240,22 @@ export interface TimelineEntry {
   note?: string;
 }
 
+export interface CustomerProfile {
+  uid: string;
+  mobile: string; // 10-digit Indian mobile number
+  phoneE164: string; // Verified E.164 phone number e.g. +919876543210
+  name: string;
+  status: 'active' | 'disabled';
+  createdAt?: unknown;
+  lastLoginAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface BookingRecord {
   id?: string;
   bookingId: string;
   lookupKey: string;
+  customerUid?: string;
   serviceId: string;
   serviceName: string;
   serviceCategory: ServiceCategory;
@@ -448,6 +463,7 @@ export interface RentalBookingRecord {
   id?: string;
   bookingId: string; // RSBR-YYYY-XXXXXX
   lookupKey: string;
+  customerUid?: string;
   vehicleId: string;
   vehicleName: string;
   vehicleBrand: string;
@@ -573,13 +589,20 @@ export interface RoomItem {
   description: string;
   bedDetails: string;
   pricePerNight: number;
+  weekendPrice?: number;
+  seasonalPrice?: number;
+  seasonalPriceActive?: boolean;
+  specialDiscountPercent?: number;
+  extraGuestCharge?: number;
   additionalCharges: number;
   totalRooms: number;
+  maintenanceRooms?: number;
   maxGuestsPerRoom: number;
   checkInTime: string;
   checkOutTime: string;
   location: string;
   facilities: RoomFacilities;
+  otherFacilities?: string[];
   roomRules?: string;
   availabilityStatus: RoomAvailabilityStatus;
   active: boolean;
@@ -603,6 +626,7 @@ export interface RoomBookingRecord {
   id?: string;
   bookingId: string; // RSRM-YYYY-XXXXXX
   lookupKey: string;
+  customerUid?: string;
   roomId: string;
   roomName: string;
   roomCategory: RoomCategory;

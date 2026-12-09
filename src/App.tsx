@@ -64,9 +64,10 @@ import { SafeImage } from './components/SafeImage';
 const ServiceCatalog = lazy(() =>
   import('./components/ServiceCatalog').then((m) => ({ default: m.ServiceCatalog }))
 );
-const ServiceDetailModal = lazy(() =>
-  import('./components/ServiceCatalog').then((m) => ({ default: m.ServiceDetailModal }))
+const ServiceDetailsPage = lazy(() =>
+  import('./components/ServiceDetailsPage').then((m) => ({ default: m.ServiceDetailsPage }))
 );
+import type { ServiceDetailsTarget } from './components/ServiceDetailsPage';
 const BungeeAdventureSection = lazy(() =>
   import('./components/BungeeAdventureSection').then((m) => ({
     default: m.BungeeAdventureSection,
@@ -83,6 +84,9 @@ const ExplorePage = lazy(() =>
 );
 const TrackBookingPage = lazy(() =>
   import('./components/TrackBookingPage').then((m) => ({ default: m.TrackBookingPage }))
+);
+const PhoneLoginPage = lazy(() =>
+  import('./components/PhoneLoginPage').then((m) => ({ default: m.PhoneLoginPage }))
 );
 const GallerySection = lazy(() =>
   import('./components/GalleryAndPages').then((m) => ({ default: m.GallerySection }))
@@ -110,6 +114,7 @@ const VALID_ROUTES: ActiveRoute[] = [
   'travel',
   'gallery',
   'track',
+  'login',
   'contact',
   'about',
   'privacy',
@@ -238,7 +243,9 @@ export default function App() {
     null
   );
 
-  const [inspectingService, setInspectingService] = useState<ServiceItem | null>(null);
+  const [serviceDetailsTarget, setServiceDetailsTarget] = useState<ServiceDetailsTarget | null>(
+    null
+  );
   const [bookingContext, setBookingContext] = useState<{
     service: ServiceItem;
     pkg: ServicePackage | null;
@@ -400,6 +407,7 @@ export default function App() {
   }, []);
 
   const navigate = (nextRoute: ActiveRoute) => {
+    setServiceDetailsTarget(null);
     setRoute(nextRoute);
     window.location.hash = nextRoute === 'home' ? '' : nextRoute;
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -422,8 +430,40 @@ export default function App() {
     });
   };
 
+  const openServiceDetails = (
+    service?: ServiceItem,
+    pkg: ServicePackage | null = null,
+    opts?: { initialDate?: string; initialPersons?: number }
+  ) => {
+    const activeList = services.filter((s) => s.active);
+    const target = service || activeList[0] || services[0];
+    if (!target) return;
+    void ensureOffersLoaded();
+    setServiceDetailsTarget({
+      kind: 'service',
+      service: target,
+      packages,
+      initialPackageId: pkg?.id,
+      initialDate: opts?.initialDate,
+      initialPersons: opts?.initialPersons,
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openBungeeDetails = (activity: BungeeActivityItem) => {
+    void ensureOffersLoaded();
+    void refreshBungeeData();
+    setServiceDetailsTarget({
+      kind: 'bungee',
+      activity,
+      config: bungeeConfig,
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleTrackRedirect = (bookingId: string, mobile: string) => {
     setBookingContext(null);
+    setServiceDetailsTarget(null);
     setTrackPrefill({ bookingId, mobile });
     navigate('track');
   };
@@ -442,14 +482,14 @@ export default function App() {
       return;
     }
     if (dest === 'book') {
-      openBooking();
+      openServiceDetails();
       return;
     }
     if (dest.startsWith('service:')) {
       const targetId = dest.replace('service:', '');
       const matched = services.find((s) => s.id === targetId || s.slug === targetId);
       if (matched) {
-        setInspectingService(matched);
+        openServiceDetails(matched);
         return;
       }
     }
@@ -472,13 +512,11 @@ export default function App() {
       return;
     }
     if (quickServiceKey === 'bungee-jumping') {
-      void ensureOffersLoaded();
-      void refreshBungeeData();
-      setBookingBungeeActivity(bungeeActivities[0] || DEFAULT_BUNGEE_ACTIVITIES[0]);
+      openBungeeDetails(bungeeActivities[0] || DEFAULT_BUNGEE_ACTIVITIES[0]);
       return;
     }
     const matched = services.find((s) => s.id === quickServiceKey || s.slug === quickServiceKey);
-    openBooking(matched, null, { initialDate: quickDate, initialPersons: quickPersons });
+    openServiceDetails(matched, null, { initialDate: quickDate, initialPersons: quickPersons });
   };
 
   const handlePopularCardClick = (card: HomeServiceCardDef) => {
@@ -500,7 +538,7 @@ export default function App() {
       return;
     }
     const matched = services.find((s) => s.id === card.serviceId || s.slug === card.serviceId);
-    openBooking(matched, null);
+    openServiceDetails(matched, null);
   };
 
   const serviceStartingPrice = useCallback(
@@ -546,10 +584,34 @@ export default function App() {
         settings={settings}
         activeRoute={route}
         onNavigate={navigate}
-        onQuickBook={() => openBooking()}
+        onQuickBook={() => openServiceDetails()}
       />
 
       <main className="flex-1">
+        {serviceDetailsTarget ? (
+          <Suspense fallback={<RouteFallback />}>
+            <ServiceDetailsPage
+              target={serviceDetailsTarget}
+              settings={settings}
+              onBack={() => {
+                setServiceDetailsTarget(null);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onContinue={(chosenPkg) => {
+                if (serviceDetailsTarget.kind === 'service') {
+                  openBooking(serviceDetailsTarget.service, chosenPkg || null, {
+                    initialDate: serviceDetailsTarget.initialDate,
+                    initialPersons: serviceDetailsTarget.initialPersons,
+                  });
+                } else if (serviceDetailsTarget.kind === 'bungee') {
+                  void ensureOffersLoaded();
+                  setBookingBungeeActivity(serviceDetailsTarget.activity);
+                }
+              }}
+            />
+          </Suspense>
+        ) : (
+          <>
         {route === 'home' && (
           <div className="page-fade">
             {/* 2. ATTRACTIVE HERO BANNER */}
@@ -559,7 +621,7 @@ export default function App() {
               settings={settings}
               services={services}
               onExploreActivities={() => navigate('explore')}
-              onQuickBook={() => openBooking()}
+              onQuickBook={() => openServiceDetails()}
               onNavigateDestination={handleBannerDestination}
             />
 
@@ -896,7 +958,7 @@ export default function App() {
             <ExplorePage
               services={services}
               packages={packages}
-              onBookService={(svc) => openBooking(svc, null)}
+              onBookService={(svc) => openServiceDetails(svc, null)}
               onOpenBikeRental={() => navigate('bike-rental')}
               onOpenRooms={() => {
                 setSelectedRoomFromHome(null);
@@ -939,10 +1001,7 @@ export default function App() {
               <BungeeAdventureSection
                 activities={bungeeActivities}
                 config={bungeeConfig}
-                onBookActivity={(activity) => {
-                  void ensureOffersLoaded();
-                  setBookingBungeeActivity(activity);
-                }}
+                onBookActivity={(activity) => openBungeeDetails(activity)}
               />
               <ServiceCatalog
                 services={services}
@@ -950,7 +1009,7 @@ export default function App() {
                 initialCategory="adventure"
                 title="Rishikesh Adventure Activities"
                 subtitle="River Rafting, Camping & Adventure in Laxman Jhula."
-                onBookService={(svc, pkg) => openBooking(svc, pkg)}
+                onBookService={(svc, pkg) => openServiceDetails(svc, pkg)}
               />
             </div>
           )}
@@ -962,7 +1021,7 @@ export default function App() {
               initialCategory="spiritual"
               title="Chardham Yatra & Spiritual Tours"
               subtitle="Yamunotri, Gangotri, Kedarnath, Badrinath & Ganga Aarti."
-              onBookService={(svc, pkg) => openBooking(svc, pkg)}
+              onBookService={(svc, pkg) => openServiceDetails(svc, pkg)}
             />
           )}
 
@@ -973,7 +1032,7 @@ export default function App() {
               initialCategory="transport"
               title="Travel Tickets & Local Guide"
               subtitle="Train, Flight, Bus tickets & Local Rishikesh guides."
-              onBookService={(svc, pkg) => openBooking(svc, pkg)}
+              onBookService={(svc, pkg) => openServiceDetails(svc, pkg)}
             />
           )}
 
@@ -987,6 +1046,16 @@ export default function App() {
               rooms={rooms}
               prefillBookingId={trackPrefill.bookingId}
               prefillMobile={trackPrefill.mobile}
+              onGoToLogin={() => navigate('login')}
+              onExploreServices={() => navigate('explore')}
+            />
+          )}
+
+          {route === 'login' && (
+            <PhoneLoginPage
+              settings={settings}
+              onSuccessGoToMyBookings={() => navigate('track')}
+              onGoHome={() => navigate('home')}
             />
           )}
 
@@ -996,6 +1065,8 @@ export default function App() {
             route === 'terms' ||
             route === 'refund') && <ContactAndAboutPage settings={settings} mode={route} />}
         </Suspense>
+          </>
+        )}
       </main>
 
       <SiteFooter settings={settings} onNavigate={navigate} />
@@ -1004,14 +1075,6 @@ export default function App() {
 
       {/* Code-split Modals — loaded ONLY when opened */}
       <Suspense fallback={null}>
-        {inspectingService && (
-          <ServiceDetailModal
-            service={inspectingService}
-            packages={packages}
-            onClose={() => setInspectingService(null)}
-            onBookService={(svc, pkg) => openBooking(svc, pkg)}
-          />
-        )}
 
         {bookingContext && (
           <BookingModal

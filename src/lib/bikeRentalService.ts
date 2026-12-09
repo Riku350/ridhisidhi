@@ -23,6 +23,10 @@ import {
   DEFAULT_RENTAL_TERMS,
   DEFAULT_RENTAL_VEHICLES_TEMPLATES,
 } from './defaults';
+import {
+  getActiveCustomerUid,
+  syncCustomerNameFromBookingBestEffort,
+} from './customerAuth';
 import type {
   Offer,
   PaymentStatus,
@@ -451,9 +455,11 @@ export async function submitBikeRentalBooking(
 
   const batch = writeBatch(db);
 
+  const customerUid = getActiveCustomerUid();
   const rentalBookingDoc: Record<string, unknown> = {
     bookingId,
     lookupKey: prepared.lookupKey,
+    ...(customerUid ? { customerUid } : {}),
     vehicleId: vehicle.id,
     vehicleName: vehicle.name.slice(0, 120),
     vehicleBrand: vehicle.brand.slice(0, 80),
@@ -585,6 +591,7 @@ export async function submitBikeRentalBooking(
 
   try {
     await batch.commit();
+    void syncCustomerNameFromBookingBestEffort(input.customerName);
   } catch (err) {
     console.error('Bike rental booking commit failed:', err);
     // Verify whether an actual date lock collision happened rather than masking a real validation error

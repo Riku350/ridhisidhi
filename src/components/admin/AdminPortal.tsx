@@ -40,7 +40,10 @@ import {
   fetchAdminBookingsAndPayments,
   fetchAdminHeroVideos,
 } from '../../lib/firestoreService';
-import { fetchAdminRoomData } from '../../lib/roomService';
+import {
+  computeRoomAvailabilityForRange,
+  fetchAdminRoomData,
+} from '../../lib/roomService';
 import { fetchAdminBikeRentalData } from '../../lib/bikeRentalService';
 import type {
   BookingRecord,
@@ -52,11 +55,13 @@ import type {
   PaymentRecord,
   RentalBookingRecord,
   RoomBookingRecord,
+  RoomDateAllocation,
+  RoomItem,
   ServiceItem,
   ServicePackage,
   WebsiteSettings,
 } from '../../types/models';
-import { formatINR } from '../../lib/utils';
+import { formatINR, todayIsoDate } from '../../lib/utils';
 import { useToast } from '../Toast';
 
 // Lazy-load every admin section so only the opened tab's bundle loads
@@ -172,6 +177,8 @@ export function AdminPortal({
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [logs, setLogs] = useState<BookingStatusLog[]>([]);
+  const [adminRooms, setAdminRooms] = useState<RoomItem[]>([]);
+  const [adminRoomAllocations, setAdminRoomAllocations] = useState<RoomDateAllocation[]>([]);
   const [roomBookings, setRoomBookings] = useState<RoomBookingRecord[]>([]);
   const [rentalBookings, setRentalBookings] = useState<RentalBookingRecord[]>([]);
   const [adminHeroVideos, setAdminHeroVideos] = useState<HeroVideo[]>(heroVideos);
@@ -226,6 +233,8 @@ export function AdminPortal({
             dateLocks: [],
           })),
         ]);
+        setAdminRooms(roomRes.rooms);
+        setAdminRoomAllocations(roomRes.allocations);
         setRoomBookings(roomRes.bookings);
         setRentalBookings(bikeRes.bookings);
         loadedRef.current.paymentsDivisions = true;
@@ -267,7 +276,7 @@ export function AdminPortal({
       void loadBookingsCore();
     }
 
-    if (activeTab === 'payments') {
+    if (activeTab === 'dashboard' || activeTab === 'payments') {
       void loadRoomAndBikeBookings();
     }
 
@@ -332,6 +341,95 @@ export function AdminPortal({
     return svc + rms + bikes;
   }, [bookings, roomBookings, rentalBookings]);
 
+  const ownerDashboardMetrics = useMemo(() => {
+    const today = todayIsoDate();
+    const dTomorrow = new Date(`${today}T00:00:00Z`);
+    dTomorrow.setUTCDate(dTomorrow.getUTCDate() + 1);
+    const tomorrow = dTomorrow.toISOString().slice(0, 10);
+
+    const activeRooms = adminRooms.filter((r) => r.active);
+    const totalRoomsCount = activeRooms.reduce((sum, r) => sum + Math.max(0, r.totalRooms || 0), 0);
+    const availableRoomsToday = activeRooms.reduce((sum, r) => {
+      const res = computeRoomAvailabilityForRange(r, adminRoomAllocations, today, tomorrow, 1);
+      return sum + res.availableRooms;
+    }, 0);
+    const bookedRoomsToday = activeRooms.reduce((sum, r) => {
+      const units = new Set(
+        adminRoomAllocations
+          .filter(
+            (a) => a.roomId === r.id && a.date === today && a.source === 'booking' && a.unitNumber >= 1
+          )
+          .map((a) => a.unitNumber)
+      );
+      return sum + units.size;
+    }, 0);
+
+    const pendingRequests =
+      bookings.filter((b) =>
+        ['Booking Submitted', 'Payment Verification Pending'].includes(b.bookingStatus)
+      ).length +
+      roomBookings.filter((b) =>
+        ['Booking Submitted', 'Payment Verification Pending'].includes(b.bookingStatus)
+      ).length +
+      rentalBookings.filter((b) =>
+        [
+          'Booking Request Submitted',
+          'Admin Verification Pending',
+          'Documents Verification',
+          'Payment Pending',
+        ].includes(b.bookingStatus)
+      ).length;
+
+    const confirmedBookings =
+      bookings.filter((b) =>
+        ['Booking Confirmed', 'Service Scheduled', 'Service Completed'].includes(b.bookingStatus)
+      ).length +
+      roomBookings.filter((b) =>
+        ['Booking Confirmed', 'Checked In', 'Checked Out'].includes(b.bookingStatus)
+      ).length +
+      rentalBookings.filter((b) =>
+        ['Booking Confirmed', 'Vehicle Handed Over', 'Vehicle Returned', 'Booking Completed'].includes(
+          b.bookingStatus
+        )
+      ).length;
+
+    const todaysCheckIns = roomBookings.filter(
+      (b) =>
+        b.checkInDate === today &&
+        b.bookingStatus !== 'Booking Cancelled' &&
+        b.bookingStatus !== 'Booking Rejected'
+    ).length;
+
+    const todaysCheckOuts = roomBookings.filter(
+      (b) =>
+        b.checkOutDate === today &&
+        b.bookingStatus !== 'Booking Cancelled' &&
+        b.bookingStatus !== 'Booking Rejected'
+    ).length;
+
+    const totalBookingAmount =
+      bookings
+        .filter((b) => b.bookingStatus !== 'Booking Cancelled' && b.bookingStatus !== 'Booking Rejected')
+        .reduce((sum, b) => sum + (b.totalAmount || 0), 0) +
+      roomBookings
+        .filter((b) => b.bookingStatus !== 'Booking Cancelled' && b.bookingStatus !== 'Booking Rejected')
+        .reduce((sum, b) => sum + (b.totalAmount || 0), 0) +
+      rentalBookings
+        .filter((b) => b.bookingStatus !== 'Booking Cancelled' && b.bookingStatus !== 'Booking Rejected')
+        .reduce((sum, b) => sum + (b.rentalCharges || 0), 0);
+
+    return {
+      totalRoomsCount,
+      availableRoomsToday,
+      bookedRoomsToday,
+      pendingRequests,
+      confirmedBookings,
+      todaysCheckIns,
+      todaysCheckOuts,
+      totalBookingAmount,
+    };
+  }, [adminRooms, adminRoomAllocations, bookings, roomBookings, rentalBookings]);
+
   const activeVideosCount = useMemo(
     () => adminHeroVideos.filter((v) => v.active && Boolean(v.videoUrl)).length,
     [adminHeroVideos]
@@ -355,6 +453,8 @@ export function AdminPortal({
     setBookings([]);
     setPayments([]);
     setLogs([]);
+    setAdminRooms([]);
+    setAdminRoomAllocations([]);
     setRoomBookings([]);
     setRentalBookings([]);
     loadedRef.current = { bookings: false, paymentsDivisions: false, videos: false };
@@ -401,9 +501,15 @@ export function AdminPortal({
             <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-900">
               <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-700" />
               <div>
-                <p className="font-bold">Unauthorized Account ({user.email})</p>
+                <p className="font-bold">
+                  {user.phoneNumber
+                    ? `Customer Mobile Account (${user.phoneNumber})`
+                    : `Unauthorized Account (${user.email || 'Unknown'})`}
+                </p>
                 <p className="mt-0.5">
-                  Your account is not on the authorized administrator allowlist. Please sign out and sign in with an authorized account.
+                  {user.phoneNumber
+                    ? 'Customer mobile OTP accounts cannot access the Admin Portal. Sign in with an authorized administrator Google account below.'
+                    : 'Your account is not on the authorized administrator allowlist. Please sign out and sign in with an authorized account.'}
                 </p>
                 <button
                   type="button"
@@ -713,67 +819,206 @@ export function AdminPortal({
             </div>
           )}
 
-          {/* 1. DASHBOARD */}
+          {/* 1. OWNER DASHBOARD (8 LIVE FIRESTORE KPIs) */}
           {activeTab === 'dashboard' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Service Bookings
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('rooms')}
+                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs hover:border-[#0B2545] transition cursor-pointer"
+                >
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Total Rooms
                   </p>
-                  <p className="font-mono-tabular text-3xl font-extrabold text-[#0B2545] mt-2">
-                    {bookings.length}
+                  <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-[#0B2545] mt-1.5">
+                    {ownerDashboardMetrics.totalRoomsCount}
                   </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {travelRequestsCount} travel &amp; ticket requests
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {adminRooms.length} room categor{adminRooms.length === 1 ? 'y' : 'ies'}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('rooms')}
+                  className="text-left bg-white rounded-2xl border border-emerald-200 p-4 sm:p-5 shadow-2xs hover:border-emerald-500 transition cursor-pointer"
+                >
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                    Available Rooms
+                  </p>
+                  <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-emerald-900 mt-1.5">
+                    {ownerDashboardMetrics.availableRoomsToday}
+                  </p>
+                  <p className="text-[11px] text-emerald-700 mt-1">Live free rooms today</p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('rooms')}
+                  className="text-left bg-white rounded-2xl border border-blue-200 p-4 sm:p-5 shadow-2xs hover:border-[#0B2545] transition cursor-pointer"
+                >
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                    Booked Rooms
+                  </p>
+                  <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-[#0B2545] mt-1.5">
+                    {ownerDashboardMetrics.bookedRoomsToday}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">Occupied today</p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openPaymentVerificationQueue}
+                  className="text-left bg-white rounded-2xl border border-amber-300 p-4 sm:p-5 shadow-2xs hover:border-amber-500 transition cursor-pointer"
+                >
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                    Pending Requests
+                  </p>
+                  <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-amber-900 mt-1.5">
+                    {ownerDashboardMetrics.pendingRequests}
+                  </p>
+                  <p className="text-[11px] text-amber-800 mt-1">
+                    {totalPendingPayments} awaiting UPI check
+                  </p>
+                </button>
+
+                <div className="bg-white rounded-2xl border border-emerald-200 p-4 sm:p-5 shadow-2xs">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                    Confirmed Bookings
+                  </p>
+                  <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-emerald-900 mt-1.5">
+                    {ownerDashboardMetrics.confirmedBookings}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Services, Rooms &amp; Bikes
                   </p>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-amber-200 p-5 shadow-2xs">
-                  <p className="text-xs font-bold uppercase tracking-wider text-amber-700">
-                    Pending Payment Verification
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('rooms')}
+                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs hover:border-[#0B2545] transition cursor-pointer"
+                >
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Today&apos;s Check-ins
                   </p>
-                  <p className="font-mono-tabular text-3xl font-extrabold text-amber-900 mt-2">
-                    {totalPendingPayments}
+                  <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-[#0B2545] mt-1.5">
+                    {ownerDashboardMetrics.todaysCheckIns}
                   </p>
-                  <button
-                    type="button"
-                    onClick={openPaymentVerificationQueue}
-                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-[#0B2545] hover:text-[#D99B16] cursor-pointer"
-                  >
-                    Verify UPI Payments <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                  <p className="text-[11px] text-slate-500 mt-1">Arriving today</p>
+                </button>
 
-                <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-2xs">
-                  <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                    Verified Revenue
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('rooms')}
+                  className="text-left bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs hover:border-[#0B2545] transition cursor-pointer"
+                >
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Today&apos;s Check-outs
                   </p>
-                  <p className="font-mono-tabular text-3xl font-extrabold text-emerald-900 mt-2">
-                    {formatINR(verifiedRevenueTotal)}
+                  <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-[#0B2545] mt-1.5">
+                    {ownerDashboardMetrics.todaysCheckOuts}
                   </p>
-                  <p className="text-xs text-emerald-700 mt-1 inline-flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    Admin-approved UPI totals
-                  </p>
-                </div>
+                  <p className="text-[11px] text-slate-500 mt-1">Departing today</p>
+                </button>
 
-                <div className="bg-white rounded-2xl border border-blue-200 p-5 shadow-2xs">
-                  <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
-                    Hero Videos
+                <div className="bg-[#0B2545] text-white rounded-2xl border border-[#F5B700]/30 p-4 sm:p-5 shadow-2xs">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#F5B700]">
+                    Total Booking Amount
                   </p>
-                  <p className="font-mono-tabular text-3xl font-extrabold text-[#0B2545] mt-2">
-                    {activeVideosCount}
+                  <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-white mt-1.5">
+                    {formatINR(ownerDashboardMetrics.totalBookingAmount)}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('videos')}
-                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-[#0B2545] hover:text-[#D99B16] cursor-pointer"
-                  >
-                    Manage Background Videos <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                  <p className="text-[11px] text-blue-200 mt-1 inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#F5B700]" />
+                    Verified UPI: {formatINR(verifiedRevenueTotal)}
+                  </p>
                 </div>
               </div>
+
+              {/* Recent Room & Bike Bookings Overview */}
+              {(roomBookings.length > 0 || rentalBookings.length > 0) && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-display text-base font-bold text-[#0B2545]">
+                        Recent Room Bookings ({roomBookings.length})
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('rooms')}
+                        className="text-xs font-bold text-[#0B2545] hover:text-[#D99B16] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        Manage All <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    {roomBookings.length === 0 ? (
+                      <p className="text-xs text-slate-500">No room bookings yet.</p>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {roomBookings.slice(0, 4).map((rb) => (
+                          <div key={rb.bookingId} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <p className="font-bold text-[#0B2545] truncate">
+                                {rb.customerName} · {rb.roomName}
+                              </p>
+                              <p className="text-[11px] text-slate-500 font-mono-tabular">
+                                {rb.bookingId} • {rb.checkInDate} → {rb.checkOutDate}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <p className="font-mono-tabular font-bold text-[#0B2545]">
+                                {formatINR(rb.totalAmount)}
+                              </p>
+                              <span className="text-[10px] font-bold text-amber-800">{rb.bookingStatus}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-display text-base font-bold text-[#0B2545]">
+                        Recent Bike &amp; Scooty Bookings ({rentalBookings.length})
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('bike_rental')}
+                        className="text-xs font-bold text-[#0B2545] hover:text-[#D99B16] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        Manage All <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    {rentalBookings.length === 0 ? (
+                      <p className="text-xs text-slate-500">No bike rental bookings yet.</p>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {rentalBookings.slice(0, 4).map((bk) => (
+                          <div key={bk.bookingId} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <p className="font-bold text-[#0B2545] truncate">
+                                {bk.customerName} · {bk.vehicleName}
+                              </p>
+                              <p className="text-[11px] text-slate-500 font-mono-tabular">
+                                {bk.bookingId} • {bk.startDate} → {bk.returnDate}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <p className="font-mono-tabular font-bold text-[#0B2545]">
+                                {formatINR(bk.rentalCharges)}
+                              </p>
+                              <span className="text-[10px] font-bold text-amber-800">{bk.bookingStatus}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-2xs">
                 <h2 className="font-display text-lg font-bold text-[#0B2545] mb-4">

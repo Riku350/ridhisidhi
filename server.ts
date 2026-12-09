@@ -819,9 +819,26 @@ async function startServer() {
         return;
       }
 
-      if (roomsBooked < 1 || roomsBooked > totalRooms) {
+      const maintenanceRooms =
+        typeof body.maintenanceRooms === 'number' &&
+        Number.isInteger(body.maintenanceRooms) &&
+        body.maintenanceRooms >= 0 &&
+        body.maintenanceRooms <= totalRooms
+          ? body.maintenanceRooms
+          : 0;
+      const effectiveTotalRooms = Math.max(0, totalRooms - maintenanceRooms);
+
+      if (effectiveTotalRooms < 1) {
+        res.status(409).json({
+          error: 'All units of this room are currently under maintenance.',
+          availableRooms: 0,
+        });
+        return;
+      }
+
+      if (roomsBooked < 1 || roomsBooked > effectiveTotalRooms) {
         res.status(400).json({
-          error: `You can book between 1 and ${totalRooms} room${totalRooms > 1 ? 's' : ''} of this type.`,
+          error: `You can book between 1 and ${effectiveTotalRooms} room${effectiveTotalRooms > 1 ? 's' : ''} of this type.`,
         });
         return;
       }
@@ -865,7 +882,7 @@ async function startServer() {
 
       const now = Date.now();
       const unavailableDates: string[] = [];
-      let minAvailableAcrossStay = totalRooms;
+      let minAvailableAcrossStay = effectiveTotalRooms;
       const allocatedSlots: Array<{ id: string; roomId: string; date: string; unitNumber: number }> = [];
 
       for (const nightDate of stayNights) {
@@ -876,7 +893,7 @@ async function startServer() {
         }
 
         const takenUnits = new Set<number>(occupiedUnitsByDate.get(nightDate) || []);
-        for (let u = 1; u <= totalRooms; u++) {
+        for (let u = 1; u <= effectiveTotalRooms; u++) {
           const holdKey = `${roomId}::${nightDate}::u${u}`;
           const hold = roomSlotHolds.get(holdKey);
           if (hold && hold.expiresAt > now && hold.idempotencyKey !== idempotencyKey) {
@@ -885,7 +902,7 @@ async function startServer() {
         }
 
         const freeUnits: number[] = [];
-        for (let u = 1; u <= totalRooms; u++) {
+        for (let u = 1; u <= effectiveTotalRooms; u++) {
           if (!takenUnits.has(u)) freeUnits.push(u);
         }
 
@@ -923,28 +940,65 @@ async function startServer() {
         typeof body.pricePerNight === 'number' && Number.isFinite(body.pricePerNight) && body.pricePerNight >= 0
           ? body.pricePerNight
           : 0;
+      const weekendPrice =
+        typeof body.weekendPrice === 'number' && Number.isFinite(body.weekendPrice) && body.weekendPrice > 0
+          ? body.weekendPrice
+          : 0;
+      const seasonalPrice =
+        typeof body.seasonalPrice === 'number' && Number.isFinite(body.seasonalPrice) && body.seasonalPrice > 0
+          ? body.seasonalPrice
+          : 0;
+      const seasonalPriceActive = Boolean(body.seasonalPriceActive && seasonalPrice > 0);
+      const specialDiscountPercent =
+        typeof body.specialDiscountPercent === 'number' && Number.isFinite(body.specialDiscountPercent)
+          ? Math.max(0, Math.min(90, body.specialDiscountPercent))
+          : 0;
+      const extraGuestCharge =
+        typeof body.extraGuestCharge === 'number' && Number.isFinite(body.extraGuestCharge) && body.extraGuestCharge > 0
+          ? body.extraGuestCharge
+          : 0;
       const additionalChargesPerRoom =
         typeof body.additionalCharges === 'number' && Number.isFinite(body.additionalCharges) && body.additionalCharges >= 0
           ? body.additionalCharges
           : 0;
 
       const nights = stayNights.length;
-      const roomCharges = Math.round(pricePerNight * nights * roomsBooked);
-      const additionalCharges = Math.round(additionalChargesPerRoom * roomsBooked);
+      let perRoomStayTotal = 0;
+      for (const nightDate of stayNights) {
+        const day = new Date(`${nightDate}T00:00:00Z`).getUTCDay();
+        const isWeekend = day === 5 || day === 6;
+        if (seasonalPriceActive) {
+          perRoomStayTotal += seasonalPrice;
+        } else if (isWeekend && weekendPrice > 0) {
+          perRoomStayTotal += weekendPrice;
+        } else {
+          perRoomStayTotal += pricePerNight;
+        }
+      }
 
-      let discountAmount = 0;
+      const roomCharges = Math.round(perRoomStayTotal * roomsBooked);
+      const baseGuestsPerRoom = Math.min(2, Math.max(1, maxGuestsPerRoom));
+      const extraGuests = extraGuestCharge > 0 ? Math.max(0, guests - baseGuestsPerRoom * roomsBooked) : 0;
+      const extraGuestCharges = Math.round(extraGuests * extraGuestCharge * nights);
+      const additionalCharges = Math.round(additionalChargesPerRoom * roomsBooked) + extraGuestCharges;
+
+      const specialDiscount = specialDiscountPercent > 0 ? Math.round((roomCharges * specialDiscountPercent) / 100) : 0;
+      const afterSpecial = Math.max(0, roomCharges + additionalCharges - specialDiscount);
+
+      let promoDiscount = 0;
       if (body.offer && typeof body.offer === 'object') {
         const minAmt = typeof body.offer.minBookingAmount === 'number' ? body.offer.minBookingAmount : 0;
         const val = typeof body.offer.discountValue === 'number' && body.offer.discountValue > 0 ? body.offer.discountValue : 0;
-        if (roomCharges + additionalCharges >= minAmt) {
+        if (afterSpecial >= minAmt) {
           if (body.offer.discountType === 'percentage') {
-            discountAmount = Math.round(((roomCharges + additionalCharges) * Math.min(val, 90)) / 100);
+            promoDiscount = Math.round((afterSpecial * Math.min(val, 90)) / 100);
           } else if (body.offer.discountType === 'flat') {
-            discountAmount = Math.round(Math.min(val, roomCharges + additionalCharges));
+            promoDiscount = Math.round(Math.min(val, afterSpecial));
           }
         }
       }
 
+      const discountAmount = specialDiscount + promoDiscount;
       const totalAmount = Math.max(0, roomCharges + additionalCharges - discountAmount);
       const allowPartial = Boolean(body.allowPartialPayment);
       const advancePercent =
@@ -1060,6 +1114,7 @@ async function startServer() {
   interface FirebaseAppletConfig {
     projectId?: string;
     storageBucket?: string;
+    apiKey?: string;
   }
 
   function loadFirebaseConfig(): FirebaseAppletConfig {
@@ -1075,6 +1130,7 @@ async function startServer() {
   const firebaseCfg = loadFirebaseConfig();
   const FIREBASE_PROJECT_ID = firebaseCfg.projectId || '';
   const FIREBASE_STORAGE_BUCKET = firebaseCfg.storageBucket || '';
+  const FIREBASE_WEB_API_KEY = firebaseCfg.apiKey || '';
 
   // Cached Firebase Storage bucket status check (real GCS HTTP probe, never invented bucket name)
   let storageStatusCache: {
@@ -1141,6 +1197,89 @@ async function startServer() {
   app.get('/api/storage/status', async (req, res) => {
     const force = req.query.refresh === '1';
     const status = await probeFirebaseStorageBucket(force);
+    res.json(status);
+  });
+
+  // Cached Firebase Phone Auth provider diagnostic (checks real Identity Toolkit status without sending any SMS)
+  let phoneStatusCache: {
+    projectId: string;
+    phoneProviderEnabled: boolean | null;
+    authorizedDomains: string[];
+    checkedAt: number;
+    detail: string;
+  } | null = null;
+
+  async function probeFirebasePhoneAuthStatus(force = false) {
+    const now = Date.now();
+    if (!force && phoneStatusCache && now - phoneStatusCache.checkedAt < 60_000) {
+      return phoneStatusCache;
+    }
+    if (!FIREBASE_WEB_API_KEY || !FIREBASE_PROJECT_ID) {
+      phoneStatusCache = {
+        projectId: FIREBASE_PROJECT_ID,
+        phoneProviderEnabled: null,
+        authorizedDomains: [],
+        checkedAt: now,
+        detail: 'Firebase project configuration is incomplete.',
+      };
+      return phoneStatusCache;
+    }
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 6000);
+      const [projRes, probeRes] = await Promise.all([
+        fetch(
+          `https://identitytoolkit.googleapis.com/v1/projects?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+          { method: 'GET', signal: controller.signal }
+        ),
+        fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+            signal: controller.signal,
+          }
+        ),
+      ]);
+      clearTimeout(timeout);
+
+      const projJson = (await projRes.json().catch(() => ({}))) as { authorizedDomains?: string[] };
+      const probeJson = (await probeRes.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      const errMsg = (probeJson.error?.message || '').toUpperCase();
+      const disabled = errMsg.includes('OPERATION_NOT_ALLOWED');
+      const enabled = !disabled && (errMsg.includes('MISSING_PHONE_NUMBER') || errMsg.includes('INVALID_PHONE_NUMBER') || errMsg.includes('CAPTCHA') || probeRes.ok);
+
+      phoneStatusCache = {
+        projectId: FIREBASE_PROJECT_ID,
+        phoneProviderEnabled: disabled ? false : enabled ? true : null,
+        authorizedDomains: Array.isArray(projJson.authorizedDomains) ? projJson.authorizedDomains : [],
+        checkedAt: now,
+        detail: disabled
+          ? `Phone Authentication is currently disabled in Firebase Console for project ${FIREBASE_PROJECT_ID}.`
+          : enabled
+            ? 'Firebase Phone Authentication provider is enabled.'
+            : 'Unable to confirm Phone Auth status.',
+      };
+      return phoneStatusCache;
+    } catch {
+      phoneStatusCache = {
+        projectId: FIREBASE_PROJECT_ID,
+        phoneProviderEnabled: null,
+        authorizedDomains: [],
+        checkedAt: now,
+        detail: 'Could not reach Firebase Auth status endpoint.',
+      };
+      return phoneStatusCache;
+    }
+  }
+
+  app.get('/api/auth/phone-status', async (req, res) => {
+    const force = req.query.refresh === '1';
+    const status = await probeFirebasePhoneAuthStatus(force);
     res.json(status);
   });
 
