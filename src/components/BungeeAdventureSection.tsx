@@ -1,5 +1,4 @@
 import React from 'react';
-import { motion } from 'motion/react';
 import {
   ArrowRight,
   CalendarDays,
@@ -131,11 +130,9 @@ export const BungeeAdventureSection: React.FC<BungeeAdventureSectionProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {individualActivities.map((item) => (
-              <motion.article
+              <article
                 key={item.id}
-                whileHover={{ y: -5 }}
-                transition={{ duration: 0.2 }}
-                className="group bg-white text-[#0B2545] rounded-2xl overflow-hidden border border-white/15 shadow-lg hover:shadow-2xl transition-shadow flex flex-col"
+                className="group bg-white text-[#0B2545] rounded-2xl overflow-hidden border border-white/15 shadow-sm hover:shadow-lg transition-shadow duration-150 flex flex-col"
               >
                 <div className="relative aspect-[4/3] w-full bg-[#0B2545] overflow-hidden">
                   <SafeImage
@@ -189,7 +186,7 @@ export const BungeeAdventureSection: React.FC<BungeeAdventureSectionProps> = ({
                     </button>
                   </div>
                 </div>
-              </motion.article>
+              </article>
             ))}
           </div>
         </div>
@@ -218,14 +215,12 @@ export const BungeeAdventureSection: React.FC<BungeeAdventureSectionProps> = ({
                 comboPackages.length === 5 && idx === comboPackages.length - 1;
 
               return (
-                <motion.article
+                <article
                   key={combo.id}
-                  whileHover={{ y: -5 }}
-                  transition={{ duration: 0.2 }}
-                  className={`group rounded-2xl overflow-hidden border transition-all flex ${
+                  className={`group rounded-2xl overflow-hidden border transition-colors duration-150 flex ${
                     isMarqueeTriple
-                      ? 'lg:col-span-2 flex-col sm:flex-row bg-gradient-to-br from-[#0F2F57] via-[#134074] to-[#0B2545] text-white border-[#F5B700]/45 shadow-xl'
-                      : 'flex-col bg-[#0E2B4F] text-white border-white/15 hover:border-[#F5B700]/50 shadow-lg'
+                      ? 'lg:col-span-2 flex-col sm:flex-row bg-[#0F2F57] text-white border-[#F5B700]/45 shadow-md'
+                      : 'flex-col bg-[#0E2B4F] text-white border-white/15 hover:border-[#F5B700]/50 shadow-sm'
                   }`}
                 >
                   <div
@@ -296,7 +291,7 @@ export const BungeeAdventureSection: React.FC<BungeeAdventureSectionProps> = ({
                       </button>
                     </div>
                   </div>
-                </motion.article>
+                </article>
               );
             })}
           </div>

@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { motion } from 'motion/react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -89,52 +88,29 @@ export const PremiumPaymentView: React.FC<PremiumPaymentViewProps> = ({
   };
 
   // ============================================================================
-  // STATE 2: ANIMATED SUCCESS & PENDING ADMIN VERIFICATION CONFIRMATION
+  // STATE 2: LIGHTWEIGHT SUCCESS & PENDING ADMIN VERIFICATION CONFIRMATION
   // ============================================================================
   if (submitted) {
     return (
-      <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: 12 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0.35, ease: 'easeOut' }}
-        className="space-y-5"
-      >
-        <div className="relative overflow-hidden rounded-3xl border border-emerald-200 bg-gradient-to-br from-[#0B2545] via-[#103563] to-[#0B2545] p-6 text-center text-white shadow-xl sm:p-8">
-          <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-[#F5B700]/15 blur-2xl" />
-          <div className="pointer-events-none absolute -bottom-12 -left-12 h-40 w-40 rounded-full bg-emerald-400/15 blur-2xl" />
+      <div className="page-fade space-y-5">
+        <div className="relative overflow-hidden rounded-3xl border border-emerald-200 bg-[#0B2545] p-6 text-center text-white shadow-md sm:p-8">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500 text-white shadow-md">
+            <CheckCircle2 className="h-9 w-9" />
+          </div>
 
-          <motion.div
-            initial={{ scale: 0, rotate: -20 }}
-            animate={{ scale: 1, rotate: 0 }}
-            transition={{ type: 'spring', stiffness: 260, damping: 18, delay: 0.08 }}
-            className="mx-auto flex h-18 w-18 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg shadow-emerald-500/30"
-          >
-            <CheckCircle2 className="h-10 w-10" />
-          </motion.div>
-
-          <motion.h3
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.16 }}
-            className="mt-4 font-serif text-2xl font-bold text-white sm:text-3xl"
-          >
+          <h3 className="mt-4 font-display text-2xl font-bold text-white sm:text-3xl">
             {isInquiryOnly
               ? 'Booking Request Submitted!'
               : 'Payment Confirmation Submitted!'}
-          </motion.h3>
+          </h3>
 
-          <motion.p
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.22 }}
-            className="mx-auto mt-2 max-w-lg text-sm text-sky-100"
-          >
+          <p className="mx-auto mt-2 max-w-lg text-sm text-sky-100">
             {isInquiryOnly
-              ? 'Thank you! Your request has been received by Riddhi Siddhi Yatra Club. Our Rishikesh desk will contact you shortly with confirmation.'
-              : 'Thank you! Your payment confirmation request has been submitted. Our Rishikesh desk will manually verify your UPI payment and confirm your booking.'}
-          </motion.p>
+              ? 'Your request is received. Our Rishikesh desk will confirm shortly.'
+              : 'Your payment request is received. Admin will verify your UPI payment and confirm your booking.'}
+          </p>
 
-          <div className="mx-auto mt-5 inline-flex items-center gap-2.5 rounded-2xl border border-[#F5B700]/40 bg-white/10 px-4 py-2.5 backdrop-blur-sm">
+          <div className="mx-auto mt-5 inline-flex items-center gap-2.5 rounded-2xl border border-[#F5B700]/40 bg-white/10 px-4 py-2.5">
             <span className="text-xs font-semibold uppercase tracking-wider text-sky-200">
               Booking ID
             </span>
@@ -144,20 +120,16 @@ export const PremiumPaymentView: React.FC<PremiumPaymentViewProps> = ({
             <button
               type="button"
               onClick={() => handleCopy(bookingId, 'id')}
-              className="rounded-lg bg-white/15 p-1.5 text-white hover:bg-white/25"
+              className="rounded-lg bg-white/15 p-1.5 text-white hover:bg-white/25 cursor-pointer"
               title="Copy Booking ID"
             >
               {copiedId ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
           </div>
 
-          {/* Animated Pending Verification Status Bar */}
           <div className="mx-auto mt-5 max-w-md rounded-2xl border border-amber-300/30 bg-amber-400/15 px-4 py-3 text-left">
-            <div className="flex items-center gap-2.5">
-              <span className="relative flex h-3 w-3 shrink-0">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#F5B700] opacity-75" />
-                <span className="relative inline-flex h-3 w-3 rounded-full bg-[#F5B700]" />
-              </span>
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-[#F5B700] shrink-0" />
               <p className="text-xs font-bold uppercase tracking-wider text-[#F5B700]">
                 Status: Payment Verification Pending
               </p>
@@ -233,24 +205,18 @@ export const PremiumPaymentView: React.FC<PremiumPaymentViewProps> = ({
             </button>
           )}
         </div>
-      </motion.div>
+      </div>
     );
   }
 
   // ============================================================================
-  // STATE 1: ANIMATED UPI QR PAYMENT SCREEN + "I HAVE PAID" BUTTON
+  // STATE 1: UPI QR PAYMENT SCREEN + "I HAVE PAID" BUTTON
   // ============================================================================
   const qrImageToShow = qrDataUrl || customQrImageUrl || '';
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 14 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: 'easeOut' }}
-      className="space-y-4"
-    >
-      {/* Animated Top Progress Banner */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-gradient-to-r from-[#0B2545] via-[#133868] to-[#0B2545] p-4 text-white shadow-md">
+    <div className="page-fade space-y-4">
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-[#0B2545] p-4 text-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-[#F5B700]" />
@@ -272,14 +238,8 @@ export const PremiumPaymentView: React.FC<PremiumPaymentViewProps> = ({
           </div>
         </div>
 
-        {/* Animated progress shimmer bar */}
-        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-          <motion.div
-            initial={{ x: '-60%' }}
-            animate={{ x: '110%' }}
-            transition={{ repeat: Infinity, duration: 2.2, ease: 'easeInOut' }}
-            className="h-full w-1/2 rounded-full bg-gradient-to-r from-transparent via-[#F5B700] to-transparent"
-          />
+        <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-white/15">
+          <div className="h-full w-full rounded-full bg-[#F5B700]" />
         </div>
 
         <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
@@ -332,38 +292,24 @@ export const PremiumPaymentView: React.FC<PremiumPaymentViewProps> = ({
         </div>
       </div>
 
-      {/* Animated QR Code Reveal (Only when payableNowAmount > 0 and not inquiry-only) */}
       {!isInquiryOnly && payableNowAmount > 0 && (
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.35, delay: 0.05 }}
-          className="rounded-3xl border border-slate-200 bg-white p-5 text-center shadow-sm"
-        >
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#EFF6FF] px-3 py-1 text-xs font-bold text-[#0B2545]">
+        <div className="rounded-3xl border border-slate-200 bg-white p-5 text-center shadow-sm">
+          <div className="inline-flex items-center gap-1.5 rounded-xl bg-[#EFF6FF] px-3 py-1 text-xs font-bold text-[#0B2545]">
             <QrCode className="h-3.5 w-3.5 text-[#D99B16]" />
             Scan &amp; Pay {formatINR(payableNowAmount)} via Any UPI App
           </div>
 
           <div className="mt-4 flex justify-center">
             {qrImageToShow ? (
-              <motion.div
-                animate={{
-                  boxShadow: [
-                    '0 0 0 3px rgba(245,183,0,0.35), 0 10px 25px -5px rgba(11,37,69,0.18)',
-                    '0 0 0 7px rgba(245,183,0,0.18), 0 14px 32px -5px rgba(11,37,69,0.24)',
-                    '0 0 0 3px rgba(245,183,0,0.35), 0 10px 25px -5px rgba(11,37,69,0.18)',
-                  ],
-                }}
-                transition={{ repeat: Infinity, duration: 2.6, ease: 'easeInOut' }}
-                className="relative rounded-3xl border-2 border-[#F5B700] bg-white p-3"
-              >
+              <div className="relative rounded-3xl border-2 border-[#F5B700] bg-white p-3 shadow-md">
                 <img
                   src={qrImageToShow}
                   alt="Official UPI Payment QR Code"
+                  width={224}
+                  height={224}
                   className="h-52 w-52 rounded-xl object-contain sm:h-56 sm:w-56"
                 />
-              </motion.div>
+              </div>
             ) : (
               <div className="w-full max-w-sm rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left text-xs text-amber-900">
                 <p className="font-bold">Direct UPI / Desk Payment</p>
@@ -414,7 +360,7 @@ export const PremiumPaymentView: React.FC<PremiumPaymentViewProps> = ({
           {paymentInstructions && (
             <p className="mt-3 text-xs text-slate-500">{paymentInstructions}</p>
           )}
-        </motion.div>
+        </div>
       )}
 
       {error && (
@@ -431,20 +377,18 @@ export const PremiumPaymentView: React.FC<PremiumPaymentViewProps> = ({
             type="button"
             onClick={onBack}
             disabled={submitting}
-            className="inline-flex items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3.5 text-sm font-bold text-[#0B2545] transition hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3.5 text-sm font-bold text-[#0B2545] transition-colors hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
           >
             <ArrowLeft className="h-4 w-4" />
             Back
           </button>
         )}
 
-        <motion.button
+        <button
           type="button"
-          whileHover={submitting ? undefined : { scale: 1.01 }}
-          whileTap={submitting ? undefined : { scale: 0.985 }}
           onClick={onConfirmPaid}
           disabled={submitting}
-          className="flex flex-1 items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-[#F5B700] via-[#F2A900] to-[#E59800] px-6 py-4 text-base font-black tracking-wide text-[#0B2545] shadow-lg shadow-amber-500/25 transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-65"
+          className="flex flex-1 items-center justify-center gap-2.5 rounded-2xl bg-[#F5B700] hover:bg-[#e5aa00] active:scale-[0.98] px-6 py-4 text-base font-black tracking-wide text-[#0B2545] shadow-md transition-transform duration-150 disabled:cursor-not-allowed disabled:opacity-65 cursor-pointer"
         >
           {submitting ? (
             <>
@@ -462,12 +406,12 @@ export const PremiumPaymentView: React.FC<PremiumPaymentViewProps> = ({
               I HAVE PAID {formatINR(payableNowAmount)}
             </>
           )}
-        </motion.button>
+        </button>
       </div>
 
       <p className="text-center text-[11px] text-slate-500">
-        No UTR number or manual transaction ID needed. Our admin team manually verifies your UPI payment before confirming your voucher.
+        No UTR needed. Admin verifies UPI payment and confirms your booking.
       </p>
-    </motion.div>
+    </div>
   );
 };

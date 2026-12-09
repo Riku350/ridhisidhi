@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -505,11 +504,7 @@ export function BikeRentalBookingPage({
           Back to Bike &amp; Scooty Rental Fleet
         </button>
 
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden"
-        >
+        <div className="page-fade bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
           {/* Navy Celebration Header */}
           <div className="bg-gradient-to-r from-[#0B2545] via-[#134074] to-[#0B2545] text-white p-6 sm:p-8">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -740,7 +735,7 @@ export function BikeRentalBookingPage({
               </div>
             </div>
           </div>
-        </motion.div>
+        </div>
 
         {showWhatsAppModal && (
           <WhatsAppAppSelectorModal

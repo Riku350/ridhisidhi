@@ -1,5 +1,3 @@
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import type {
   BookingLookupRecord,
   BookingRecord,
@@ -512,10 +510,14 @@ export function formatFirestoreDate(value: unknown): string {
   return '—';
 }
 
-export function downloadBookingReceiptPdf(
+export async function downloadBookingReceiptPdf(
   booking: BookingRecord | BookingLookupRecord,
   settings: WebsiteSettings
 ) {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable'),
+  ]);
   const doc = new jsPDF();
   const customerName = 'customerName' in booking ? booking.customerName : booking.customerDisplayName;
   const guests = 'guestCount' in booking ? booking.guestCount : booking.adults + booking.children;
@@ -641,11 +643,15 @@ export function exportBookingsCsv(bookings: BookingRecord[], reportLabel: string
   URL.revokeObjectURL(url);
 }
 
-export function exportBookingsReportPdf(
+export async function exportBookingsReportPdf(
   bookings: BookingRecord[],
   reportTitle: string,
   settings: WebsiteSettings
 ) {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable'),
+  ]);
   const doc = new jsPDF({ orientation: 'landscape' });
   doc.setFillColor(11, 79, 108);
   doc.rect(0, 0, 297, 26, 'F');

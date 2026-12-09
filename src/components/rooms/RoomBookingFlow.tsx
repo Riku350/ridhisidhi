@@ -113,7 +113,7 @@ export function RoomBookingFlow({
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
   const [submittedBookingId, setSubmittedBookingId] = useState('');
 
-  const photos = room.images.length > 0 ? room.images : ['/src/assets/images/rooms_hero_rishikesh_1796735200417.jpg'];
+  const photos = room.images.length > 0 ? room.images : ['/src/assets/images/rooms_hero_rishikesh_1796735200417.webp'];
   const enabledFacilities = useMemo(() => getEnabledFacilityLabels(room.facilities), [room.facilities]);
 
   // Ensure check-out always stays after check-in

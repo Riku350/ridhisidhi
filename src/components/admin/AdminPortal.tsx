@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -57,17 +57,56 @@ import type {
   WebsiteSettings,
 } from '../../types/models';
 import { formatINR } from '../../lib/utils';
-import { AdminBookingsView } from './AdminBookingsView';
-import { AdminBikeRentalView } from './AdminBikeRentalView';
-import { AdminRoomManagementView } from './AdminRoomManagementView';
-import { AdminCatalogView } from './AdminCatalogView';
-import { AdminSiteAndGalleryView } from './AdminSiteAndGalleryView';
-import { AdminBannerManager } from './AdminBannerManager';
-import { AdminVideoManager } from './AdminVideoManager';
-import { AdminCustomerDocumentsView } from './AdminCustomerDocumentsView';
-import { AdminPaymentVerificationView } from './AdminPaymentVerificationView';
-import { AdminBungeeManagementView, isBungeeBooking } from './AdminBungeeManagementView';
 import { useToast } from '../Toast';
+
+// Lazy-load every admin section so only the opened tab's bundle loads
+const AdminBookingsView = lazy(() =>
+  import('./AdminBookingsView').then((m) => ({ default: m.AdminBookingsView }))
+);
+const AdminBikeRentalView = lazy(() =>
+  import('./AdminBikeRentalView').then((m) => ({ default: m.AdminBikeRentalView }))
+);
+const AdminRoomManagementView = lazy(() =>
+  import('./AdminRoomManagementView').then((m) => ({ default: m.AdminRoomManagementView }))
+);
+const AdminCatalogView = lazy(() =>
+  import('./AdminCatalogView').then((m) => ({ default: m.AdminCatalogView }))
+);
+const AdminSiteAndGalleryView = lazy(() =>
+  import('./AdminSiteAndGalleryView').then((m) => ({ default: m.AdminSiteAndGalleryView }))
+);
+const AdminBannerManager = lazy(() =>
+  import('./AdminBannerManager').then((m) => ({ default: m.AdminBannerManager }))
+);
+const AdminVideoManager = lazy(() =>
+  import('./AdminVideoManager').then((m) => ({ default: m.AdminVideoManager }))
+);
+const AdminCustomerDocumentsView = lazy(() =>
+  import('./AdminCustomerDocumentsView').then((m) => ({ default: m.AdminCustomerDocumentsView }))
+);
+const AdminPaymentVerificationView = lazy(() =>
+  import('./AdminPaymentVerificationView').then((m) => ({
+    default: m.AdminPaymentVerificationView,
+  }))
+);
+const AdminBungeeManagementView = lazy(() =>
+  import('./AdminBungeeManagementView').then((m) => ({ default: m.AdminBungeeManagementView }))
+);
+
+function isBungeeBookingLite(b: BookingRecord): boolean {
+  const id = (b.serviceId || '').toLowerCase();
+  const name = (b.serviceName || '').toLowerCase();
+  return id.includes('bungee') || /bungee|valley rope|flying fox/i.test(name);
+}
+
+function AdminTabFallback() {
+  return (
+    <div className="bg-white border border-slate-200 rounded-2xl p-10 flex items-center justify-center gap-2 text-sm text-slate-600">
+      <Loader2 className="w-4 h-4 animate-spin text-[#D99B16]" />
+      <span>Loading section...</span>
+    </div>
+  );
+}
 
 type AdminTab =
   | 'dashboard'
@@ -125,7 +164,7 @@ export function AdminPortal({
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
   const [catalogSubTab, setCatalogSubTab] = useState<'services' | 'offers'>('services');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-  const [bookingFilterNonce, setBookingFilterNonce] = useState<{ status: string; tick: number }>({
+  const [bookingFilterNonce] = useState<{ status: string; tick: number }>({
     status: 'all',
     tick: 0,
   });
@@ -138,6 +177,12 @@ export function AdminPortal({
   const [adminHeroVideos, setAdminHeroVideos] = useState<HeroVideo[]>(heroVideos);
   const [loadingData, setLoadingData] = useState(false);
 
+  const loadedRef = useRef({
+    bookings: false,
+    paymentsDivisions: false,
+    videos: false,
+  });
+
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
@@ -148,39 +193,100 @@ export function AdminPortal({
 
   const authorized = isAuthorizedAdminUser(user);
 
-  const loadAdminData = useCallback(async () => {
-    if (!authorized) return;
-    setLoadingData(true);
-    try {
-      const [serviceRes, roomRes, bikeRes, videoRes] = await Promise.all([
-        fetchAdminBookingsAndPayments(),
-        fetchAdminRoomData().catch(() => ({ rooms: [], bookings: [], allocations: [] })),
-        fetchAdminBikeRentalData().catch(() => ({
-          vehicles: [],
-          privateMap: {},
-          bookings: [],
-          dateLocks: [],
-        })),
-        fetchAdminHeroVideos().catch(() => heroVideos),
-      ]);
-      setBookings(serviceRes.bookings);
-      setPayments(serviceRes.payments);
-      setLogs(serviceRes.logs);
-      setRoomBookings(roomRes.bookings);
-      setRentalBookings(bikeRes.bookings);
-      setAdminHeroVideos(videoRes);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Unable to load admin records.', 'error');
-    } finally {
-      setLoadingData(false);
-    }
-  }, [authorized, notify]);
+  const loadBookingsCore = useCallback(
+    async (force = false) => {
+      if (!authorized || (!force && loadedRef.current.bookings)) return;
+      setLoadingData(true);
+      try {
+        const serviceRes = await fetchAdminBookingsAndPayments();
+        setBookings(serviceRes.bookings);
+        setPayments(serviceRes.payments);
+        setLogs(serviceRes.logs);
+        loadedRef.current.bookings = true;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Unable to load bookings.', 'error');
+      } finally {
+        setLoadingData(false);
+      }
+    },
+    [authorized, notify]
+  );
 
+  const loadRoomAndBikeBookings = useCallback(
+    async (force = false) => {
+      if (!authorized || (!force && loadedRef.current.paymentsDivisions)) return;
+      setLoadingData(true);
+      try {
+        const [roomRes, bikeRes] = await Promise.all([
+          fetchAdminRoomData().catch(() => ({ rooms: [], bookings: [], allocations: [] })),
+          fetchAdminBikeRentalData().catch(() => ({
+            vehicles: [],
+            privateMap: {},
+            bookings: [],
+            dateLocks: [],
+          })),
+        ]);
+        setRoomBookings(roomRes.bookings);
+        setRentalBookings(bikeRes.bookings);
+        loadedRef.current.paymentsDivisions = true;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Unable to load division bookings.', 'error');
+      } finally {
+        setLoadingData(false);
+      }
+    },
+    [authorized, notify]
+  );
+
+  const loadAdminVideos = useCallback(
+    async (force = false) => {
+      if (!authorized || (!force && loadedRef.current.videos)) return;
+      try {
+        const videoRes = await fetchAdminHeroVideos().catch(() => heroVideos);
+        setAdminHeroVideos(videoRes);
+        loadedRef.current.videos = true;
+      } catch {
+        // Fallback to public heroVideos
+      }
+    },
+    [authorized, heroVideos]
+  );
+
+  // On-demand tab-scoped Firestore loading (never loads all collections upfront!)
   useEffect(() => {
-    if (authReady && authorized) {
-      void loadAdminData();
+    if (!authReady || !authorized) return;
+
+    if (
+      activeTab === 'dashboard' ||
+      activeTab === 'bookings' ||
+      activeTab === 'bungee' ||
+      activeTab === 'travel_requests' ||
+      activeTab === 'reports' ||
+      activeTab === 'payments'
+    ) {
+      void loadBookingsCore();
     }
-  }, [authReady, authorized, loadAdminData]);
+
+    if (activeTab === 'payments') {
+      void loadRoomAndBikeBookings();
+    }
+
+    if (activeTab === 'videos') {
+      void loadAdminVideos();
+    }
+  }, [authReady, authorized, activeTab, loadBookingsCore, loadRoomAndBikeBookings, loadAdminVideos]);
+
+  const refreshActiveTabData = useCallback(async () => {
+    if (!authorized) return;
+    const tasks: Promise<unknown>[] = [loadBookingsCore(true)];
+    if (activeTab === 'payments' || loadedRef.current.paymentsDivisions) {
+      tasks.push(loadRoomAndBikeBookings(true));
+    }
+    if (activeTab === 'videos' || loadedRef.current.videos) {
+      tasks.push(loadAdminVideos(true));
+    }
+    await Promise.all(tasks);
+  }, [authorized, activeTab, loadBookingsCore, loadRoomAndBikeBookings, loadAdminVideos]);
 
   const pendingServicePayments = useMemo(
     () => bookings.filter((b) => b.paymentStatus === 'Payment Verification Pending').length,
@@ -197,7 +303,7 @@ export function AdminPortal({
   const pendingBungeePayments = useMemo(
     () =>
       bookings.filter(
-        (b) => isBungeeBooking(b) && b.paymentStatus === 'Payment Verification Pending'
+        (b) => isBungeeBookingLite(b) && b.paymentStatus === 'Payment Verification Pending'
       ).length,
     [bookings]
   );
@@ -227,8 +333,8 @@ export function AdminPortal({
   }, [bookings, roomBookings, rentalBookings]);
 
   const activeVideosCount = useMemo(
-    () => heroVideos.filter((v) => v.active && Boolean(v.videoUrl)).length,
-    [heroVideos]
+    () => adminHeroVideos.filter((v) => v.active && Boolean(v.videoUrl)).length,
+    [adminHeroVideos]
   );
 
   const handleGoogleSignIn = async () => {
@@ -251,6 +357,7 @@ export function AdminPortal({
     setLogs([]);
     setRoomBookings([]);
     setRentalBookings([]);
+    loadedRef.current = { bookings: false, paymentsDivisions: false, videos: false };
     notify('Signed out of Admin Portal.', 'info');
   };
 
@@ -287,7 +394,7 @@ export function AdminPortal({
           </div>
 
           <p className="text-sm text-slate-600 leading-relaxed">
-            Protected by Firebase Google Authentication and strict server-side Firestore security rules. Only the two authorized club administrator emails may sign in.
+            Protected by Firebase Google Authentication and strict Firestore security rules. Only authorized club administrator emails may sign in.
           </p>
 
           {user && !authorized && (
@@ -347,7 +454,6 @@ export function AdminPortal({
     );
   }
 
-  // 14 Dedicated Responsive Admin Sections
   const navItems: {
     id: AdminTab;
     label: string;
@@ -569,7 +675,7 @@ export function AdminPortal({
             <button
               type="button"
               onClick={() => {
-                void loadAdminData();
+                void refreshActiveTabData();
                 void onRefreshSite();
               }}
               className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 text-xs font-bold text-[#0B2545] border border-slate-200 bg-white rounded-xl hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
@@ -581,7 +687,6 @@ export function AdminPortal({
         </header>
 
         <main className="p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
-          {/* Global Pending UPI Alert Banner */}
           {totalPendingPayments > 0 && activeTab !== 'payments' && (
             <div className="rounded-2xl bg-gradient-to-r from-amber-50 to-yellow-50 border border-amber-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
               <div className="flex items-start gap-3">
@@ -594,8 +699,7 @@ export function AdminPortal({
                     {totalPendingPayments > 1 ? 's' : ''} Pending Review
                   </p>
                   <p className="text-xs text-amber-900 mt-0.5">
-                    Services: {pendingServicePayments} • Rooms: {pendingRoomPayments} • Bike Rentals:{' '}
-                    {pendingBikePayments}. Verify bank credit before approving.
+                    Verify bank credit before approving.
                   </p>
                 </div>
               </div>
@@ -609,20 +713,19 @@ export function AdminPortal({
             </div>
           )}
 
-          {/* 1. UNIFIED EXECUTIVE DASHBOARD */}
+          {/* 1. DASHBOARD */}
           {activeTab === 'dashboard' && (
             <div className="space-y-6">
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                   <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Total Bookings (All Divisions)
+                    Service Bookings
                   </p>
                   <p className="font-mono-tabular text-3xl font-extrabold text-[#0B2545] mt-2">
-                    {bookings.length + roomBookings.length + rentalBookings.length}
+                    {bookings.length}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    {bookings.length} Services • {roomBookings.length} Rooms •{' '}
-                    {rentalBookings.length} Bikes
+                    {travelRequestsCount} travel &amp; ticket requests
                   </p>
                 </div>
 
@@ -657,7 +760,7 @@ export function AdminPortal({
 
                 <div className="bg-white rounded-2xl border border-blue-200 p-5 shadow-2xs">
                   <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
-                    24/7 Looping Hero Videos
+                    Hero Videos
                   </p>
                   <p className="font-mono-tabular text-3xl font-extrabold text-[#0B2545] mt-2">
                     {activeVideosCount}
@@ -672,7 +775,6 @@ export function AdminPortal({
                 </div>
               </div>
 
-              {/* Quick Section Cards */}
               <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-2xs">
                 <h2 className="font-display text-lg font-bold text-[#0B2545] mb-4">
                   Quick Admin Shortcuts
@@ -682,7 +784,7 @@ export function AdminPortal({
                     {
                       tab: 'payments' as AdminTab,
                       title: 'Payment Verification',
-                      desc: `${totalPendingPayments} pending across Services, Rooms & Bikes`,
+                      desc: 'Review & approve UPI payments across all divisions',
                       icon: Wallet,
                     },
                     {
@@ -700,20 +802,14 @@ export function AdminPortal({
                     {
                       tab: 'rooms' as AdminTab,
                       title: 'Room Management',
-                      desc: `${roomBookings.length} room bookings & live inventory`,
+                      desc: 'Rooms, tariffs, date inventory & room bookings',
                       icon: BedDouble,
                     },
                     {
                       tab: 'bike_rental' as AdminTab,
                       title: 'Bike & Scooty Rental',
-                      desc: `${rentalBookings.length} self-drive bookings & fleet vault`,
+                      desc: 'Fleet inventory, date locks & rental bookings',
                       icon: Bike,
-                    },
-                    {
-                      tab: 'videos' as AdminTab,
-                      title: '24/7 Video Management',
-                      desc: `Upload MP4/WEBM looping backgrounds (Max 20 MB per file)`,
-                      icon: Film,
                     },
                     {
                       tab: 'documents' as AdminTab,
@@ -728,7 +824,7 @@ export function AdminPortal({
                         key={card.tab}
                         type="button"
                         onClick={() => setActiveTab(card.tab)}
-                        className="text-left p-4 rounded-2xl border border-slate-200 bg-[#F8FAFD] hover:bg-[#0B2545] hover:text-white hover:border-[#0B2545] transition-all group cursor-pointer"
+                        className="text-left p-4 rounded-2xl border border-slate-200 bg-[#F8FAFD] hover:bg-[#0B2545] hover:text-white hover:border-[#0B2545] transition-colors group cursor-pointer"
                       >
                         <div className="flex items-center justify-between mb-2">
                           <div className="w-9 h-9 rounded-xl bg-[#0B2545] group-hover:bg-[#F5B700] text-[#F5B700] group-hover:text-[#0B2545] flex items-center justify-center transition-colors">
@@ -746,9 +842,30 @@ export function AdminPortal({
                 </div>
               </div>
 
-              {/* Recent Bookings Snapshot */}
+              <Suspense fallback={<AdminTabFallback />}>
+                <AdminBookingsView
+                  mode="bookings"
+                  bookings={bookings}
+                  payments={payments}
+                  logs={logs}
+                  services={services}
+                  settings={settings}
+                  adminEmail={user?.email || ''}
+                  loading={loadingData}
+                  filterPresetRequest={bookingFilterNonce}
+                  onRefresh={() => loadBookingsCore(true)}
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {/* LAZY-LOADED TAB VIEWS */}
+          <Suspense fallback={<AdminTabFallback />}>
+            {(activeTab === 'bookings' ||
+              activeTab === 'travel_requests' ||
+              activeTab === 'reports') && (
               <AdminBookingsView
-                mode="bookings"
+                mode={activeTab}
                 bookings={bookings}
                 payments={payments}
                 logs={logs}
@@ -757,151 +874,135 @@ export function AdminPortal({
                 adminEmail={user?.email || ''}
                 loading={loadingData}
                 filterPresetRequest={bookingFilterNonce}
-                onRefresh={loadAdminData}
+                onRefresh={() => loadBookingsCore(true)}
               />
-            </div>
-          )}
+            )}
 
-          {/* 2, 7, 12. BOOKINGS, TRAVEL REQUESTS & PDF REPORTS */}
-          {(activeTab === 'bookings' ||
-            activeTab === 'travel_requests' ||
-            activeTab === 'reports') && (
-            <AdminBookingsView
-              mode={activeTab}
-              bookings={bookings}
-              payments={payments}
-              logs={logs}
-              services={services}
-              settings={settings}
-              adminEmail={user?.email || ''}
-              loading={loadingData}
-              filterPresetRequest={bookingFilterNonce}
-              onRefresh={loadAdminData}
-            />
-          )}
+            {activeTab === 'payments' && (
+              <AdminPaymentVerificationView
+                bookings={bookings}
+                payments={payments}
+                roomBookings={roomBookings}
+                rentalBookings={rentalBookings}
+                adminEmail={user?.email || ''}
+                loading={loadingData}
+                onRefreshAll={async () => {
+                  await Promise.all([
+                    loadBookingsCore(true),
+                    loadRoomAndBikeBookings(true),
+                    onRefreshRooms(),
+                    onRefreshRentals(),
+                  ]);
+                }}
+              />
+            )}
 
-          {/* 3. UNIFIED PAYMENT VERIFICATION */}
-          {activeTab === 'payments' && (
-            <AdminPaymentVerificationView
-              bookings={bookings}
-              payments={payments}
-              roomBookings={roomBookings}
-              rentalBookings={rentalBookings}
-              adminEmail={user?.email || ''}
-              loading={loadingData}
-              onRefreshAll={async () => {
-                await Promise.all([loadAdminData(), onRefreshRooms(), onRefreshRentals()]);
-              }}
-            />
-          )}
-
-          {/* 4. ADVENTURE SERVICES, PACKAGES & OFFERS */}
-          {activeTab === 'services' && (
-            <div className="space-y-4">
-              <div className="inline-flex items-center gap-1.5 bg-white border border-slate-200 p-1 rounded-xl shadow-2xs">
-                <button
-                  type="button"
-                  onClick={() => setCatalogSubTab('services')}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
-                    catalogSubTab === 'services'
-                      ? 'bg-[#0B2545] text-[#F5B700]'
-                      : 'text-slate-600 hover:text-[#0B2545]'
-                  }`}
-                >
-                  <Briefcase className="w-3.5 h-3.5" />
-                  Services &amp; Packages ({services.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCatalogSubTab('offers')}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
-                    catalogSubTab === 'offers'
-                      ? 'bg-[#0B2545] text-[#F5B700]'
-                      : 'text-slate-600 hover:text-[#0B2545]'
-                  }`}
-                >
-                  <Tag className="w-3.5 h-3.5" />
-                  Offers &amp; Promo Codes ({offers.length})
-                </button>
+            {activeTab === 'services' && (
+              <div className="space-y-4">
+                <div className="inline-flex items-center gap-1.5 bg-white border border-slate-200 p-1 rounded-xl shadow-2xs">
+                  <button
+                    type="button"
+                    onClick={() => setCatalogSubTab('services')}
+                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
+                      catalogSubTab === 'services'
+                        ? 'bg-[#0B2545] text-[#F5B700]'
+                        : 'text-slate-600 hover:text-[#0B2545]'
+                    }`}
+                  >
+                    <Briefcase className="w-3.5 h-3.5" />
+                    Services &amp; Packages ({services.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCatalogSubTab('offers')}
+                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
+                      catalogSubTab === 'offers'
+                        ? 'bg-[#0B2545] text-[#F5B700]'
+                        : 'text-slate-600 hover:text-[#0B2545]'
+                    }`}
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    Offers &amp; Promo Codes ({offers.length})
+                  </button>
+                </div>
+                <AdminCatalogView
+                  mode={catalogSubTab}
+                  services={services}
+                  packages={packages}
+                  offers={offers}
+                  hasDbServices={hasDbServices}
+                  onRefreshSite={onRefreshSite}
+                />
               </div>
-              <AdminCatalogView
-                mode={catalogSubTab}
+            )}
+
+            {activeTab === 'bungee' && (
+              <AdminBungeeManagementView
+                bookings={bookings}
+                payments={payments}
+                settings={settings}
+                adminEmail={user?.email || ''}
+                onDataChanged={async () => {
+                  await Promise.all([loadBookingsCore(true), onRefreshBungee()]);
+                }}
+              />
+            )}
+
+            {activeTab === 'bike_rental' && (
+              <AdminBikeRentalView
+                settings={settings}
+                adminEmail={user?.email || ''}
+                onRefreshPublicRentals={async () => {
+                  await Promise.all([
+                    onRefreshRentals(),
+                    loadedRef.current.paymentsDivisions ? loadRoomAndBikeBookings(true) : Promise.resolve(),
+                  ]);
+                }}
+              />
+            )}
+
+            {activeTab === 'rooms' && (
+              <AdminRoomManagementView
+                adminEmail={user?.email || ''}
+                settings={settings}
+                onDataChanged={async () => {
+                  await Promise.all([
+                    onRefreshRooms(),
+                    loadedRef.current.paymentsDivisions ? loadRoomAndBikeBookings(true) : Promise.resolve(),
+                  ]);
+                }}
+              />
+            )}
+
+            {activeTab === 'banners' && (
+              <AdminBannerManager
+                banners={banners}
                 services={services}
-                packages={packages}
-                offers={offers}
-                hasDbServices={hasDbServices}
+                settings={settings}
+                onRefresh={onRefreshSite}
+              />
+            )}
+
+            {activeTab === 'videos' && (
+              <AdminVideoManager
+                videos={adminHeroVideos}
+                onRefresh={async () => {
+                  await Promise.all([loadAdminVideos(true), onRefreshSite()]);
+                }}
+              />
+            )}
+
+            {(activeTab === 'gallery' || activeTab === 'settings') && (
+              <AdminSiteAndGalleryView
+                mode={activeTab}
+                settings={settings}
+                gallery={gallery}
                 onRefreshSite={onRefreshSite}
               />
-            </div>
-          )}
+            )}
 
-          {/* 4B. BUNGEE JUMPING & ADVENTURE COMBOS MANAGEMENT */}
-          {activeTab === 'bungee' && (
-            <AdminBungeeManagementView
-              bookings={bookings}
-              payments={payments}
-              settings={settings}
-              adminEmail={user?.email || ''}
-              onDataChanged={async () => {
-                await Promise.all([loadAdminData(), onRefreshBungee()]);
-              }}
-            />
-          )}
-
-          {/* 5. BIKE & SCOOTY RENTAL */}
-          {activeTab === 'bike_rental' && (
-            <AdminBikeRentalView
-              settings={settings}
-              adminEmail={user?.email || ''}
-              onRefreshPublicRentals={async () => {
-                await Promise.all([onRefreshRentals(), loadAdminData()]);
-              }}
-            />
-          )}
-
-          {/* 6. ROOM MANAGEMENT */}
-          {activeTab === 'rooms' && (
-            <AdminRoomManagementView
-              adminEmail={user?.email || ''}
-              settings={settings}
-              onDataChanged={async () => {
-                await Promise.all([onRefreshRooms(), loadAdminData()]);
-              }}
-            />
-          )}
-
-          {/* 8. BANNER MANAGEMENT */}
-          {activeTab === 'banners' && (
-            <AdminBannerManager
-              banners={banners}
-              services={services}
-              settings={settings}
-              onRefresh={onRefreshSite}
-            />
-          )}
-
-          {/* 9. VIDEO & BACKGROUND MANAGEMENT */}
-          {activeTab === 'videos' && (
-            <AdminVideoManager
-              videos={adminHeroVideos}
-              onRefresh={async () => {
-                await Promise.all([loadAdminData(), onRefreshSite()]);
-              }}
-            />
-          )}
-
-          {/* 10 & 13. GALLERY MANAGEMENT & WEBSITE SETTINGS */}
-          {(activeTab === 'gallery' || activeTab === 'settings') && (
-            <AdminSiteAndGalleryView
-              mode={activeTab}
-              settings={settings}
-              gallery={gallery}
-              onRefreshSite={onRefreshSite}
-            />
-          )}
-
-          {/* 11. CUSTOMER DOCUMENTS VAULT */}
-          {activeTab === 'documents' && <AdminCustomerDocumentsView />}
+            {activeTab === 'documents' && <AdminCustomerDocumentsView />}
+          </Suspense>
         </main>
       </div>
     </div>

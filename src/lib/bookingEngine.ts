@@ -1,4 +1,3 @@
-import QRCode from 'qrcode';
 import type { Offer } from '../types/models';
 
 // ============================================================================
@@ -76,6 +75,7 @@ async function generateUpiQr(
   });
   const upiUri = `upi://pay?${params.toString()}`;
   try {
+    const { default: QRCode } = await import('qrcode');
     const qrDataUrl = await QRCode.toDataURL(upiUri, {
       width: 300,
       margin: 2,

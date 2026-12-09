@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import type {
   RentalBookingLookupRecord,
   RentalBookingRecord,
@@ -41,8 +40,9 @@ function isFullRecord(
   return 'customerName' in b;
 }
 
-export function generateBikeRentalPdf(input: BikeRentalPdfInput): void {
+export async function generateBikeRentalPdf(input: BikeRentalPdfInput): Promise<void> {
   const { kind, booking, vehicle, registrationNumber, settings, mode = 'download' } = input;
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();

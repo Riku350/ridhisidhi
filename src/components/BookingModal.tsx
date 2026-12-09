@@ -40,6 +40,8 @@ interface BookingModalProps {
   isOpen?: boolean;
   initialService: ServiceItem | null;
   initialPackage?: ServicePackage | null;
+  initialDate?: string;
+  initialPersons?: number;
   services: ServiceItem[];
   packages: ServicePackage[];
   offers: Offer[];
@@ -83,6 +85,8 @@ export function BookingModal({
   isOpen = true,
   initialService,
   initialPackage = null,
+  initialDate,
+  initialPersons,
   services,
   packages,
   offers,
@@ -140,19 +144,21 @@ export function BookingModal({
       lastInitKeyRef.current = '';
       return;
     }
-    const initKey = `open::${initialService?.id || 'default'}::${initialPackage?.id || ''}`;
+    const initKey = `open::${initialService?.id || 'default'}::${initialPackage?.id || ''}::${initialDate || ''}::${initialPersons || ''}`;
     if (lastInitKeyRef.current === initKey) return;
     lastInitKeyRef.current = initKey;
 
     const svc = initialService || activeServices[0] || null;
+    const startDateVal = initialDate && initialDate >= minDate ? initialDate : minDate;
+    const personsVal = initialPersons && initialPersons >= 1 ? Math.min(50, Math.round(initialPersons)) : 1;
     setStep('details');
     setSelectedServiceId(svc?.id || '');
     setSelectedPackageId(initialPackage?.id || '');
     setCustomerName('');
     setMobile('');
-    setBookingDate(minDate);
-    setEndDate(addDaysIso(minDate, 1));
-    setPersons(1);
+    setBookingDate(startDateVal);
+    setEndDate(addDaysIso(startDateVal, 1));
+    setPersons(personsVal);
     setOptionalMessage('');
     setBungeeSafetyConfirmed(false);
     setEmergencyContact('');
@@ -168,7 +174,7 @@ export function BookingModal({
     setSavedBooking(null);
     setError('');
     setIdempotencyKey(`bk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
-  }, [isOpen, initialService, initialPackage, activeServices, minDate]);
+  }, [isOpen, initialService, initialPackage, initialDate, initialPersons, activeServices, minDate]);
 
   const service = useMemo(
     () => activeServices.find((s) => s.id === selectedServiceId) || activeServices[0] || null,

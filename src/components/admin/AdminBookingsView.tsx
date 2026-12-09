@@ -85,10 +85,22 @@ export function AdminBookingsView({
 }: AdminBookingsViewProps) {
   const { notify } = useToast();
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [filterDate, setFilterDate] = useState('');
   const [filterService, setFilterService] = useState('all');
   const [filterStatus, setFilterStatus] = useState('all');
   const [reportPreset, setReportPreset] = useState<ReportPreset>('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 15;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery), 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearch, filterDate, filterService, filterStatus, reportPreset, mode]);
 
   useEffect(() => {
     if (filterPresetRequest && filterPresetRequest.tick > 0) {
@@ -203,8 +215,8 @@ export function AdminBookingsView({
         }
       }
 
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
+      if (debouncedSearch.trim()) {
+        const q = debouncedSearch.trim().toLowerCase();
         const match =
           b.bookingId.toLowerCase().includes(q) ||
           b.customerName.toLowerCase().includes(q) ||
@@ -214,7 +226,14 @@ export function AdminBookingsView({
       }
       return true;
     });
-  }, [bookings, mode, reportPreset, filterService, filterDate, filterStatus, searchQuery, todayStr]);
+  }, [bookings, mode, reportPreset, filterService, filterDate, filterStatus, debouncedSearch, todayStr, services]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredBookings.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedBookings = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredBookings.slice(start, start + PAGE_SIZE);
+  }, [filteredBookings, safePage]);
 
   const serviceWiseBreakdown = useMemo(() => {
     const map = new Map<string, { name: string; count: number; verifiedRevenue: number }>();
@@ -634,7 +653,7 @@ export function AdminBookingsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredBookings.map((b) => {
+                {paginatedBookings.map((b) => {
                   const isPendingPayment = b.paymentStatus === 'Payment Verification Pending';
                   return (
                     <tr key={b.bookingId} className="hover:bg-[#F8FAFD] transition-colors">
@@ -723,6 +742,37 @@ export function AdminBookingsView({
                 })}
               </tbody>
             </table>
+
+            {filteredBookings.length > PAGE_SIZE && (
+              <div className="px-4 py-3 border-t border-slate-200 bg-[#F8FAFD] flex flex-wrap items-center justify-between gap-3 text-xs">
+                <span className="text-slate-600 font-medium tabular-nums">
+                  Showing {(safePage - 1) * PAGE_SIZE + 1}–
+                  {Math.min(safePage * PAGE_SIZE, filteredBookings.length)} of{' '}
+                  {filteredBookings.length} bookings
+                </span>
+                <div className="inline-flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-[#0B2545] disabled:opacity-40 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Previous
+                  </button>
+                  <span className="font-bold text-[#0B2545] tabular-nums px-1">
+                    Page {safePage} of {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-[#0B2545] disabled:opacity-40 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { motion } from 'motion/react';
 import {
   ArrowRight,
   Bike,
@@ -367,11 +366,9 @@ export function BikeRentalPage({
               const isAvailable = vehicle.availabilityStatus === 'available' && conflictCount === 0;
 
               return (
-                <motion.article
+                <article
                   key={vehicle.id}
-                  whileHover={{ y: -3 }}
-                  transition={{ duration: 0.18 }}
-                  className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-2xs hover:shadow-md flex flex-col justify-between transition-shadow"
+                  className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-2xs hover:shadow-md flex flex-col justify-between transition-shadow duration-150"
                 >
                   <div>
                     {/* Large Crisp 4:3 Vehicle Photo */}
@@ -489,7 +486,7 @@ export function BikeRentalPage({
                       )}
                     </button>
                   </div>
-                </motion.article>
+                </article>
               );
             })}
           </div>

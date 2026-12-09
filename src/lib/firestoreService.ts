@@ -73,108 +73,155 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return out;
 }
 
-export async function fetchPublicSiteData(): Promise<PublicSiteData> {
-  let settings: WebsiteSettings = { ...DEFAULT_SETTINGS };
-  let hasDbSettings = false;
-  let banners: HeroBanner[] = [];
-  let hasDbBanners = false;
-  let services: ServiceItem[] = [];
-  let hasDbServices = false;
-  let packages: ServicePackage[] = [];
-  let offers: Offer[] = [];
-  let gallery: GalleryPhoto[] = [];
+const PUBLIC_CACHE_TTL_MS = 3 * 60 * 1000;
 
-  try {
-    const settingsSnap = await getDoc(doc(db, 'website_settings', 'main'));
-    if (settingsSnap.exists()) {
-      settings = { ...DEFAULT_SETTINGS, ...(settingsSnap.data() as WebsiteSettings) };
-      hasDbSettings = true;
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, 'website_settings/main');
+export interface HomeEssentialData {
+  settings: WebsiteSettings;
+  banners: HeroBanner[];
+  heroVideos: HeroVideo[];
+  services: ServiceItem[];
+  packages: ServicePackage[];
+  hasDbServices: boolean;
+  hasDbSettings: boolean;
+  hasDbBanners: boolean;
+}
+
+let homeEssentialCache: { data: HomeEssentialData; expiresAt: number } | null = null;
+let offersCache: { data: Offer[]; expiresAt: number } | null = null;
+let galleryCache: { data: GalleryPhoto[]; expiresAt: number } | null = null;
+
+export function invalidatePublicCache(): void {
+  homeEssentialCache = null;
+  offersCache = null;
+  galleryCache = null;
+}
+
+export async function fetchHomeEssentialData(forceRefresh = false): Promise<HomeEssentialData> {
+  if (!forceRefresh && homeEssentialCache && Date.now() < homeEssentialCache.expiresAt) {
+    return homeEssentialCache.data;
   }
 
-  try {
-    const bannerSnap = await getDocs(query(collection(db, 'banners'), limit(30)));
-    if (!bannerSnap.empty) {
-      hasDbBanners = true;
-      banners = bannerSnap.docs
-        .map((d) => ({ ...(d.data() as HeroBanner), id: d.id }))
-        .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99));
-    } else {
-      banners = DEFAULT_BANNERS;
-    }
-  } catch (error) {
-    // Graceful fallback if banners rules are rolling out
-    console.warn('Unable to read banners collection, using defaults:', error);
-    banners = DEFAULT_BANNERS;
-  }
+  const [settingsRes, bannersRes, servicesRes, packagesRes, videosRes] = await Promise.all([
+    getDoc(doc(db, 'website_settings', 'main'))
+      .then((snap) =>
+        snap.exists()
+          ? { settings: { ...DEFAULT_SETTINGS, ...(snap.data() as WebsiteSettings) }, hasDb: true }
+          : { settings: { ...DEFAULT_SETTINGS }, hasDb: false }
+      )
+      .catch((error) => {
+        console.warn('Unable to read website_settings/main, using defaults:', error);
+        return { settings: { ...DEFAULT_SETTINGS }, hasDb: false };
+      }),
+    getDocs(query(collection(db, 'banners'), limit(20)))
+      .then((snap) =>
+        !snap.empty
+          ? {
+              banners: snap.docs
+                .map((d) => ({ ...(d.data() as HeroBanner), id: d.id }))
+                .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99)),
+              hasDb: true,
+            }
+          : { banners: DEFAULT_BANNERS, hasDb: false }
+      )
+      .catch((error) => {
+        console.warn('Unable to read banners collection, using defaults:', error);
+        return { banners: DEFAULT_BANNERS, hasDb: false };
+      }),
+    getDocs(query(collection(db, 'services'), limit(60)))
+      .then((snap) =>
+        !snap.empty
+          ? {
+              services: snap.docs
+                .map((d) => ({ ...(d.data() as ServiceItem), id: d.id }))
+                .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)),
+              hasDb: true,
+            }
+          : { services: DEFAULT_SERVICES_STRUCTURE, hasDb: false }
+      )
+      .catch((error) => {
+        console.warn('Unable to read services collection, using defaults:', error);
+        return { services: DEFAULT_SERVICES_STRUCTURE, hasDb: false };
+      }),
+    getDocs(query(collection(db, 'packages'), limit(120)))
+      .then((snap) => snap.docs.map((d) => ({ ...(d.data() as ServicePackage), id: d.id })))
+      .catch((error) => {
+        console.warn('Unable to read packages collection:', error);
+        return [] as ServicePackage[];
+      }),
+    getDocs(query(collection(db, 'hero_videos'), limit(15)))
+      .then((snap) =>
+        !snap.empty
+          ? snap.docs
+              .map((d) => ({ ...(d.data() as HeroVideo), id: d.id }))
+              .sort((a, b) => (a.displayOrder ?? 99) - (b.displayOrder ?? 99))
+          : ([] as HeroVideo[])
+      )
+      .catch((error) => {
+        console.warn('Unable to read hero_videos collection, falling back to banners:', error);
+        return [] as HeroVideo[];
+      }),
+  ]);
 
-  try {
-    const svcSnap = await getDocs(query(collection(db, 'services'), limit(60)));
-    if (!svcSnap.empty) {
-      hasDbServices = true;
-      services = svcSnap.docs
-        .map((d) => ({ ...(d.data() as ServiceItem), id: d.id }))
-        .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
-    } else {
-      services = DEFAULT_SERVICES_STRUCTURE;
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'services');
-  }
+  const data: HomeEssentialData = {
+    settings: settingsRes.settings,
+    hasDbSettings: settingsRes.hasDb,
+    banners: bannersRes.banners,
+    hasDbBanners: bannersRes.hasDb,
+    services: servicesRes.services,
+    hasDbServices: servicesRes.hasDb,
+    packages: packagesRes,
+    heroVideos: videosRes,
+  };
 
-  try {
-    const pkgSnap = await getDocs(query(collection(db, 'packages'), limit(120)));
-    packages = pkgSnap.docs.map((d) => ({ ...(d.data() as ServicePackage), id: d.id }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'packages');
-  }
+  homeEssentialCache = { data, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+  return data;
+}
 
-  try {
-    const offerSnap = await getDocs(query(collection(db, 'offers'), limit(50)));
-    offers = offerSnap.docs.map((d) => ({ ...(d.data() as Offer), id: d.id }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'offers');
+export async function fetchPublicOffers(forceRefresh = false): Promise<Offer[]> {
+  if (!forceRefresh && offersCache && Date.now() < offersCache.expiresAt) {
+    return offersCache.data;
   }
+  try {
+    const snap = await getDocs(query(collection(db, 'offers'), limit(50)));
+    const offers = snap.docs.map((d) => ({ ...(d.data() as Offer), id: d.id }));
+    offersCache = { data: offers, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+    return offers;
+  } catch (error) {
+    console.warn('Unable to read offers collection:', error);
+    return [];
+  }
+}
 
-  try {
-    const galSnap = await getDocs(query(collection(db, 'gallery'), limit(60)));
-    if (!galSnap.empty) {
-      gallery = galSnap.docs
-        .map((d) => ({ ...(d.data() as GalleryPhoto), id: d.id }))
-        .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
-    } else {
-      gallery = DEFAULT_GALLERY_ITEMS;
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'gallery');
+export async function fetchPublicGallery(forceRefresh = false): Promise<GalleryPhoto[]> {
+  if (!forceRefresh && galleryCache && Date.now() < galleryCache.expiresAt) {
+    return galleryCache.data;
   }
+  try {
+    const snap = await getDocs(query(collection(db, 'gallery'), limit(60)));
+    const gallery = !snap.empty
+      ? snap.docs
+          .map((d) => ({ ...(d.data() as GalleryPhoto), id: d.id }))
+          .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99))
+      : DEFAULT_GALLERY_ITEMS;
+    galleryCache = { data: gallery, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+    return gallery;
+  } catch (error) {
+    console.warn('Unable to read gallery collection, using defaults:', error);
+    return DEFAULT_GALLERY_ITEMS;
+  }
+}
 
-  let heroVideos: HeroVideo[] = [];
-  try {
-    const vidSnap = await getDocs(query(collection(db, 'hero_videos'), limit(30)));
-    if (!vidSnap.empty) {
-      heroVideos = vidSnap.docs
-        .map((d) => ({ ...(d.data() as HeroVideo), id: d.id }))
-        .sort((a, b) => (a.displayOrder ?? 99) - (b.displayOrder ?? 99));
-    }
-  } catch (error) {
-    console.warn('Unable to read hero_videos collection, falling back to banners:', error);
-    heroVideos = [];
-  }
+export async function fetchPublicSiteData(forceRefresh = false): Promise<PublicSiteData> {
+  const [essential, offers, gallery] = await Promise.all([
+    fetchHomeEssentialData(forceRefresh),
+    fetchPublicOffers(forceRefresh),
+    fetchPublicGallery(forceRefresh),
+  ]);
 
   return {
-    settings,
-    banners,
-    heroVideos,
-    services,
-    packages,
+    ...essential,
     offers,
     gallery,
-    hasDbServices,
-    hasDbSettings,
-    hasDbBanners,
   };
 }
 
@@ -640,6 +687,7 @@ export async function adminSaveWebsiteSettings(settings: WebsiteSettings): Promi
 
   try {
     await setDoc(doc(db, 'website_settings', 'main'), payload);
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'website_settings/main');
   }
@@ -694,6 +742,7 @@ export async function adminSaveBanner(banner: HeroBanner): Promise<void> {
     });
 
     await setDoc(ref, payload);
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `banners/${bannerId}`);
   }
@@ -702,6 +751,7 @@ export async function adminSaveBanner(banner: HeroBanner): Promise<void> {
 export async function adminDeleteBanner(bannerId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'banners', bannerId));
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `banners/${bannerId}`);
   }
@@ -747,6 +797,7 @@ export async function adminReorderBanners(orderedBanners: HeroBanner[]): Promise
       );
     }
     await batch.commit();
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'banners');
   }
@@ -786,6 +837,7 @@ export async function adminSaveService(service: ServiceItem): Promise<void> {
 
   try {
     await setDoc(doc(db, 'services', docId), payload);
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `services/${docId}`);
   }
@@ -794,6 +846,7 @@ export async function adminSaveService(service: ServiceItem): Promise<void> {
 export async function adminDeleteService(serviceId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'services', serviceId));
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `services/${serviceId}`);
   }
@@ -813,6 +866,7 @@ export async function adminInitializeCoreCatalog(): Promise<void> {
       );
     }
     await batch.commit();
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'services');
   }
@@ -849,6 +903,7 @@ export async function adminSavePackage(pkg: ServicePackage): Promise<void> {
         });
       }
     }
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `packages/${pkgId}`);
   }
@@ -857,6 +912,7 @@ export async function adminSavePackage(pkg: ServicePackage): Promise<void> {
 export async function adminDeletePackage(pkgId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'packages', pkgId));
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `packages/${pkgId}`);
   }
@@ -879,6 +935,7 @@ export async function adminSaveOffer(offer: Offer): Promise<void> {
 
   try {
     await setDoc(doc(db, 'offers', offerId), payload);
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `offers/${offerId}`);
   }
@@ -887,6 +944,7 @@ export async function adminSaveOffer(offer: Offer): Promise<void> {
 export async function adminDeleteOffer(offerId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'offers', offerId));
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `offers/${offerId}`);
   }
@@ -906,6 +964,7 @@ export async function adminSaveGalleryPhoto(photo: GalleryPhoto): Promise<void> 
 
   try {
     await setDoc(doc(db, 'gallery', photoId), payload);
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `gallery/${photoId}`);
   }
@@ -914,6 +973,7 @@ export async function adminSaveGalleryPhoto(photo: GalleryPhoto): Promise<void> 
 export async function adminDeleteGalleryPhoto(photoId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'gallery', photoId));
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `gallery/${photoId}`);
   }
@@ -981,6 +1041,7 @@ export async function adminSaveHeroVideo(
 
   try {
     await setDoc(docRef, payload);
+    invalidatePublicCache();
     return videoId;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `hero_videos/${videoId}`);
@@ -990,6 +1051,7 @@ export async function adminSaveHeroVideo(
 export async function adminDeleteHeroVideo(videoId: string, storagePath?: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'hero_videos', videoId));
+    invalidatePublicCache();
     if (storagePath) {
       await deleteStorageObjectBestEffort(storagePath);
     }
@@ -1014,6 +1076,7 @@ export async function adminSetPrimaryHeroVideo(
       }
     }
     await batch.commit();
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `hero_videos/${primaryVideoId}`);
   }
@@ -1029,6 +1092,7 @@ export async function adminReorderHeroVideos(orderedVideos: HeroVideo[]): Promis
       });
     });
     await batch.commit();
+    invalidatePublicCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, 'hero_videos');
   }

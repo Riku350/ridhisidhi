@@ -1,5 +1,4 @@
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import type { jsPDF } from 'jspdf';
 import type {
   BookingLookupRecord,
   BookingRecord,
@@ -161,14 +160,18 @@ export interface GeneratePdfParams {
   mode?: 'download' | 'print';
 }
 
-export function generateBrandPdf({
+export async function generateBrandPdf({
   template,
   booking,
   settings,
   service,
   participants,
   mode = 'download',
-}: GeneratePdfParams): void {
+}: GeneratePdfParams): Promise<void> {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable'),
+  ]);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();

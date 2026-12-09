@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { motion } from 'motion/react';
 import {
   AlertCircle,
   ArrowRight,
@@ -84,11 +83,7 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
   const primaryImage = service.images?.[0];
 
   return (
-    <motion.article
-      whileHover={{ y: -4 }}
-      transition={{ duration: 0.2 }}
-      className="group bg-white border border-slate-200/90 rounded-2xl overflow-hidden flex flex-col shadow-xs hover:shadow-xl hover:border-[#0B2545]/25 transition-shadow"
-    >
+    <article className="group bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col shadow-xs hover:shadow-md transition-shadow duration-150">
       <button
         type="button"
         onClick={() => onViewDetails(service)}
@@ -100,7 +95,9 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
               src={primaryImage}
               alt={service.name}
               fallbackTitle={service.name}
-              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+              width={640}
+              height={480}
+              className="w-full h-full object-cover"
             />
           </div>
         ) : (
@@ -108,69 +105,60 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
         )}
       </button>
 
-      <div className="p-5 flex-1 flex flex-col">
-        <div className="flex items-center gap-2 text-[11px] font-semibold text-[#D99B16] uppercase tracking-wider mb-1.5">
-          <span>
+      <div className="p-4 flex-1 flex flex-col">
+        <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-1">
+          <span className="font-semibold text-[#D99B16]">
             {service.category === 'spiritual'
-              ? 'Spiritual & Yatra'
+              ? 'Yatra'
               : service.category === 'transport'
-              ? 'Travel & Tickets'
+              ? 'Travel'
               : 'Adventure'}
           </span>
           {service.duration && (
             <>
-              <span aria-hidden="true" className="text-slate-300">
-                •
-              </span>
-              <span className="text-slate-500 normal-case font-medium">{service.duration}</span>
+              <span aria-hidden="true">·</span>
+              <span className="truncate">{service.duration}</span>
             </>
           )}
         </div>
 
-        <h3 className="font-display text-lg sm:text-xl font-bold text-[#0B2545] tracking-tight leading-snug">
+        <h3 className="font-display text-lg font-bold text-[#0B2545] leading-snug">
           {service.name}
         </h3>
-        <p className="mt-2 text-sm text-slate-600 leading-relaxed flex-1 line-clamp-3">
+        <p className="mt-1 text-xs text-slate-600 leading-relaxed flex-1 line-clamp-2">
           {service.shortDescription}
         </p>
 
-        {service.formType === 'ticket' && (
-          <p className="mt-3 text-[11px] text-amber-900 bg-amber-50 border border-amber-200/80 rounded-xl px-3 py-2 leading-snug">
-            Subject to actual carrier availability and official ticket confirmation.
-          </p>
-        )}
-
-        <div className="mt-4 pt-4 border-t border-slate-100 space-y-3">
-          {/* Show Starting Price ONLY if configured by admin */}
+        <div className="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
           {rateInfo.configured ? (
             <div className="flex items-baseline justify-between">
-              <span className="text-xs font-medium text-slate-500">Starting from</span>
+              <span className="text-xs text-slate-500">From</span>
               <div className="flex items-baseline gap-1">
-                <span className="font-mono-tabular text-lg font-extrabold text-[#0B2545]">
+                <span className="font-mono-tabular text-base font-extrabold text-[#0B2545]">
                   {formatINR(rateInfo.price)}
                 </span>
-                <span className="text-xs text-slate-500">{pricingUnitLabel(rateInfo.unit)}</span>
+                <span className="text-[11px] text-slate-500">{pricingUnitLabel(rateInfo.unit)}</span>
               </div>
             </div>
           ) : (
             <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>{svcPkgs.length > 0 ? `${svcPkgs.length} packages` : 'Custom Rishikesh Tariff'}</span>
-              <span className="font-semibold text-[#0B2545]">Rate confirmed by desk</span>
+              <span>{service.availableDates?.length ? `${service.availableDates.length} dates` : 'Open Daily'}</span>
+              <span className="font-semibold text-[#0B2545]">Instant Quote</span>
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => onViewDetails(service)}
-              className="min-h-[42px] px-3 py-2 text-xs font-bold text-[#0B2545] border border-slate-300 rounded-xl hover:bg-[#EFF6FF] hover:border-[#0B2545]/40 transition-colors cursor-pointer"
+              className="min-h-[44px] px-3 py-2 text-xs font-bold text-[#0B2545] border border-slate-300 rounded-xl hover:bg-[#EFF6FF] transition-colors cursor-pointer whitespace-nowrap"
             >
               View Details
             </button>
             <button
               type="button"
               onClick={() => onBookService(service, svcPkgs[0] || null)}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-[#0B2545] bg-[#F5B700] rounded-xl hover:bg-[#ffca2c] active:scale-[0.98] transition-all cursor-pointer shadow-2xs"
+              className="min-h-[44px] inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-bold text-[#0B2545] bg-[#F5B700] rounded-xl hover:bg-[#ffca2c] active:scale-[0.98] transition-transform duration-150 cursor-pointer whitespace-nowrap"
             >
               <span>Book Now</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -178,7 +166,7 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
           </div>
         </div>
       </div>
-    </motion.article>
+    </article>
   );
 };
 

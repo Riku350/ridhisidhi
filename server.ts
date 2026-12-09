@@ -1615,6 +1615,32 @@ async function startServer() {
     });
   });
 
+  // Serve optimized local WebP images with immutable caching & automatic .jpg -> .webp upgrade for legacy Firestore docs
+  app.get('/src/assets/images/:fileName', (req, res, next) => {
+    const rawName = String(req.params.fileName || '');
+    if (!/^[a-zA-Z0-9._-]+$/.test(rawName)) {
+      res.status(400).end();
+      return;
+    }
+    const baseDirs = isProduction
+      ? [path.resolve(__dirname, 'dist', 'src', 'assets', 'images'), path.resolve(__dirname, 'src', 'assets', 'images')]
+      : [path.resolve(__dirname, 'src', 'assets', 'images')];
+    const webpCandidate = rawName.endsWith('.jpg') ? `${rawName.slice(0, -4)}.webp` : rawName;
+
+    for (const dir of baseDirs) {
+      const target = path.resolve(dir, webpCandidate);
+      if (target.startsWith(`${dir}${path.sep}`) && fs.existsSync(target)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        if (target.endsWith('.webp')) {
+          res.setHeader('Content-Type', 'image/webp');
+        }
+        res.sendFile(target);
+        return;
+      }
+    }
+    next();
+  });
+
   // Mount Vite in dev or serve built assets in production
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
@@ -1625,7 +1651,14 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+      })
+    );
+    app.use(express.static(distDir, { maxAge: '1h' }));
     app.get('*', (_req, res) => {
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
