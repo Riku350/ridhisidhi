@@ -501,15 +501,9 @@ export function AdminPortal({
             <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-900">
               <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-700" />
               <div>
-                <p className="font-bold">
-                  {user.phoneNumber
-                    ? `Customer Mobile Account (${user.phoneNumber})`
-                    : `Unauthorized Account (${user.email || 'Unknown'})`}
-                </p>
+                <p className="font-bold">Unauthorized Account ({user.email || 'Unknown'})</p>
                 <p className="mt-0.5">
-                  {user.phoneNumber
-                    ? 'Customer mobile OTP accounts cannot access the Admin Portal. Sign in with an authorized administrator Google account below.'
-                    : 'Your account is not on the authorized administrator allowlist. Please sign out and sign in with an authorized account.'}
+                  Your account is not on the authorized administrator allowlist. Please sign out and sign in with an authorized account.
                 </p>
                 <button
                   type="button"

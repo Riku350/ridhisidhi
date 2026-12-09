@@ -28,10 +28,6 @@ import {
   DEFAULT_SETTINGS,
 } from './defaults';
 import { computeLookupHashWithFallback } from './bookingEngine';
-import {
-  getActiveCustomerUid,
-  syncCustomerNameFromBookingBestEffort,
-} from './customerAuth';
 import type {
   BookingLookupRecord,
   BookingRecord,
@@ -363,11 +359,9 @@ export async function submitCustomerBooking(input: SubmitBookingInput): Promise<
     });
   }
 
-  const customerUid = getActiveCustomerUid();
   const bookingPayload = stripUndefined({
     bookingId: input.bookingId,
     lookupKey: input.lookupKey,
-    customerUid,
     serviceId: input.service.id,
     serviceName: input.service.name.slice(0, 120),
     serviceCategory: input.service.category,
@@ -498,7 +492,6 @@ export async function submitCustomerBooking(input: SubmitBookingInput): Promise<
     }
 
     await batch.commit();
-    void syncCustomerNameFromBookingBestEffort(input.customerName);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `bookings/${input.bookingId}`);
   }

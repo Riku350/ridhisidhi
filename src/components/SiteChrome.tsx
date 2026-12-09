@@ -5,8 +5,6 @@ import {
   CalendarCheck,
   Compass,
   Home,
-  LogIn,
-  LogOut,
   Mail,
   MapPin,
   Menu,
@@ -19,7 +17,6 @@ import {
 } from 'lucide-react';
 import type { WebsiteSettings } from '../types/models';
 import { buildTelLink, buildWhatsAppLink, isValidImageSrc } from '../lib/utils';
-import { useCustomerAuth } from '../lib/customerAuth';
 
 export type ActiveRoute =
   | 'home'
@@ -31,7 +28,6 @@ export type ActiveRoute =
   | 'travel'
   | 'gallery'
   | 'track'
-  | 'login'
   | 'contact'
   | 'about'
   | 'privacy'
@@ -48,7 +44,6 @@ interface HeaderProps {
 
 export function SiteHeader({ settings, activeRoute, onNavigate, onQuickBook }: HeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { isCustomerSignedIn, verifiedMobile10, signOutCustomer } = useCustomerAuth();
 
   const navItems: { label: string; route: ActiveRoute; highlight?: 'rooms' | 'bike' }[] = [
     { label: 'Home', route: 'home' },
@@ -134,33 +129,8 @@ export function SiteHeader({ settings, activeRoute, onNavigate, onQuickBook }: H
           })}
         </nav>
 
-        {/* Zone 3: Login / Account + Golden Book CTA + Mobile Menu Button */}
+        {/* Zone 3: Golden Book CTA + Mobile Menu Button */}
         <div className="flex items-center gap-2 shrink-0">
-          {isCustomerSignedIn ? (
-            <button
-              type="button"
-              onClick={() => handleNav('track')}
-              className="hidden sm:inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 text-xs font-bold text-emerald-200 bg-emerald-500/15 border border-emerald-400/35 rounded-xl hover:bg-emerald-500/25 whitespace-nowrap shrink-0 cursor-pointer"
-              title="Open My Bookings"
-            >
-              <UserCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-              <span className="font-mono-tabular">+91 {verifiedMobile10.slice(0, 5)}…</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => handleNav('login')}
-              className={`hidden sm:inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 text-xs font-bold rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeRoute === 'login'
-                  ? 'bg-white text-[#0B2545] border-white'
-                  : 'bg-white/10 text-white border-white/20 hover:bg-white/20'
-              }`}
-            >
-              <LogIn className="w-3.5 h-3.5 text-[#F5B700] shrink-0" />
-              <span>Login / Sign Up</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={onQuickBook}
@@ -184,45 +154,6 @@ export function SiteHeader({ settings, activeRoute, onNavigate, onQuickBook }: H
       {/* Mobile Slide-Down Menu */}
       {mobileOpen && (
         <div className="lg:hidden border-t border-white/10 bg-[#081D38] px-4 py-4 space-y-2.5">
-          {isCustomerSignedIn ? (
-            <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/30">
-              <button
-                type="button"
-                onClick={() => handleNav('track')}
-                className="flex items-center gap-2 text-left cursor-pointer"
-              >
-                <UserCheck className="w-4 h-4 text-emerald-300 shrink-0" />
-                <div>
-                  <span className="block text-[10px] uppercase tracking-wider text-emerald-200 font-bold">
-                    Logged In • My Bookings
-                  </span>
-                  <span className="font-mono-tabular text-xs font-bold text-white">
-                    +91 {verifiedMobile10}
-                  </span>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileOpen(false);
-                  void signOutCustomer();
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/20 text-rose-100 text-xs font-bold cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Logout
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => handleNav('login')}
-              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#F5B700] text-[#0B2545] text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <LogIn className="w-4 h-4" />
-              Login / Sign Up with Mobile OTP
-            </button>
-          )}
           <div className="grid grid-cols-2 gap-2">
             {[
               { label: 'Room Booking', route: 'rooms' as ActiveRoute },
@@ -297,7 +228,7 @@ export function MobileBottomNav({ activeRoute, onNavigate }: MobileBottomNavProp
       matchRoutes: ['explore', 'activities', 'chardham', 'travel', 'bike-rental'],
     },
     { id: 'rooms', label: 'Rooms', route: 'rooms', icon: BedDouble, matchRoutes: ['rooms'] },
-    { id: 'track', label: 'My Booking', route: 'track', icon: TicketCheck, matchRoutes: ['track', 'login'] },
+    { id: 'track', label: 'My Booking', route: 'track', icon: TicketCheck, matchRoutes: ['track'] },
     {
       id: 'contact',
       label: 'Contact',

@@ -40,7 +40,6 @@ import { formatINR, normalizeDigits, todayIsoDate as todayIso } from '../../lib/
 import { PremiumPaymentView } from '../PremiumPaymentView';
 import { SafeImage } from '../SafeImage';
 import { WhatsAppAppSelectorModal } from '../bikeRental/WhatsAppAppSelectorModal';
-import { useCustomerAuth } from '../../lib/customerAuth';
 
 interface RoomBookingFlowProps {
   room: RoomItem;
@@ -86,14 +85,13 @@ export function RoomBookingFlow({
   onGoToTrack,
 }: RoomBookingFlowProps) {
   const minDate = todayIso();
-  const { isCustomerSignedIn, verifiedMobile10, customerProfile } = useCustomerAuth();
   // Always open Dedicated Customer Room Details Page FIRST
   const [step, setStep] = useState<'details' | 'form' | 'payment' | 'success'>('details');
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
 
   // Simple Room Booking Form state
-  const [customerName, setCustomerName] = useState(customerProfile?.name || '');
-  const [mobile, setMobile] = useState(verifiedMobile10 || '');
+  const [customerName, setCustomerName] = useState('');
+  const [mobile, setMobile] = useState('');
   const [checkInDate, setCheckInDate] = useState(initialCheckIn || minDate);
   const [checkOutDate, setCheckOutDate] = useState(
     initialCheckOut && initialCheckOut > (initialCheckIn || minDate)
@@ -134,15 +132,6 @@ export function RoomBookingFlow({
       setCheckOutDate(addDaysIso(checkInDate, 1));
     }
   }, [checkInDate, checkOutDate]);
-
-  useEffect(() => {
-    if (isCustomerSignedIn && verifiedMobile10 && !mobile) {
-      setMobile(verifiedMobile10);
-    }
-    if (isCustomerSignedIn && customerProfile?.name && !customerName) {
-      setCustomerName(customerProfile.name);
-    }
-  }, [isCustomerSignedIn, verifiedMobile10, customerProfile?.name]);
 
   // Live real availability calculation for selected dates
   const availability = useMemo(

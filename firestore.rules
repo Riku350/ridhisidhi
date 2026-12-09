@@ -37,20 +37,8 @@ service cloud.firestore {
       return isVerifiedAdminEmail();
     }
 
-    function isPhoneUser() {
-      return isSignedIn()
-        && request.auth.token.phone_number is string
-        && request.auth.token.phone_number.size() >= 10
-        && !isAdmin();
-    }
-
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
-    function isValidCustomerUidField(data) {
-      return !('customerUid' in data)
-        || (data.customerUid is string && data.customerUid.size() >= 6 && data.customerUid.size() <= 128 && data.customerUid.matches('^[a-zA-Z0-9_\\-]+$'));
     }
 
     function isValidBookingId(id) {
@@ -83,26 +71,6 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.role == 'admin'
         && data.createdAt is timestamp;
-    }
-
-    function isValidCustomerProfile(data, customerId) {
-      return data.keys().hasAll([
-          'uid', 'mobile', 'phoneE164', 'name', 'status',
-          'createdAt', 'lastLoginAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'mobile', 'phoneE164', 'name', 'status',
-          'createdAt', 'lastLoginAt', 'updatedAt'
-        ])
-        && data.uid == customerId
-        && data.uid is string && data.uid.size() >= 6 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.mobile is string && data.mobile.size() == 10 && data.mobile.matches('^[0-9]{10}$')
-        && data.phoneE164 is string && data.phoneE164.size() >= 10 && data.phoneE164.size() <= 16 && data.phoneE164.matches('^\\+[0-9]{10,15}$')
-        && data.name is string && data.name.size() <= 120
-        && data.status in ['active', 'disabled']
-        && data.createdAt is timestamp
-        && data.lastLoginAt is timestamp
-        && data.updatedAt is timestamp;
     }
 
     function isValidWebsiteSettings(data) {
@@ -278,7 +246,7 @@ service cloud.firestore {
           'isTicketRequest', 'participantCount', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'bookingId', 'lookupKey', 'customerUid', 'serviceId', 'serviceName', 'serviceCategory', 'formType',
+          'bookingId', 'lookupKey', 'serviceId', 'serviceName', 'serviceCategory', 'formType',
           'packageId', 'packageName', 'customerName', 'mobile', 'whatsapp', 'email',
           'adults', 'children', 'bookingDate', 'endDate', 'rentalDays', 'preferredTime',
           'pickupLocation', 'scootyModel', 'emergencyContact', 'travelFrom', 'travelTo',
@@ -290,7 +258,6 @@ service cloud.firestore {
         ])
         && isValidBookingId(data.bookingId)
         && isValidLookupKey(data.lookupKey)
-        && isValidCustomerUidField(data)
         && isValidId(data.serviceId)
         && data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 120
         && data.serviceCategory in ['adventure', 'spiritual', 'transport']
@@ -598,7 +565,7 @@ service cloud.firestore {
           'lockedDates', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'bookingId', 'lookupKey', 'customerUid', 'vehicleId', 'vehicleName', 'vehicleBrand', 'vehicleModel',
+          'bookingId', 'lookupKey', 'vehicleId', 'vehicleName', 'vehicleBrand', 'vehicleModel',
           'vehicleCategory', 'customerName', 'mobile', 'whatsapp', 'email', 'currentAddress', 'riderAge',
           'startDate', 'startTime', 'returnDate', 'returnTime', 'pickupLocation', 'returnLocation',
           'billingMode', 'durationDays', 'durationHours',
@@ -615,7 +582,6 @@ service cloud.firestore {
     function isValidRentalBookingDetails(data) {
       return isValidRentalBookingId(data.bookingId)
         && isValidLookupKey(data.lookupKey)
-        && isValidCustomerUidField(data)
         && isValidId(data.vehicleId)
         && data.vehicleName is string && data.vehicleName.size() >= 2 && data.vehicleName.size() <= 120
         && data.vehicleBrand is string && data.vehicleBrand.size() >= 1 && data.vehicleBrand.size() <= 80
@@ -912,7 +878,7 @@ service cloud.firestore {
           'paymentStatus', 'bookingStatus', 'allocatedSlotIds', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'bookingId', 'lookupKey', 'customerUid', 'roomId', 'roomName', 'roomCategory',
+          'bookingId', 'lookupKey', 'roomId', 'roomName', 'roomCategory',
           'customerName', 'mobile', 'checkInDate', 'checkOutDate',
           'nights', 'guests', 'roomsBooked', 'specialRequest', 'pricePerNight',
           'roomCharges', 'additionalCharges', 'discountAmount', 'offerCode', 'totalAmount',
@@ -925,7 +891,6 @@ service cloud.firestore {
     function isValidRoomBookingDetails(data) {
       return isValidRoomBookingId(data.bookingId)
         && isValidLookupKey(data.lookupKey)
-        && isValidCustomerUidField(data)
         && isValidId(data.roomId)
         && data.roomName is string && data.roomName.size() >= 2 && data.roomName.size() <= 120
         && isValidRoomCategory(data.roomCategory)
@@ -1092,49 +1057,12 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(photoId);
     }
 
-    match /customers/{customerId} {
-      allow get: if isValidId(customerId) && (isAdmin() || (isPhoneUser() && request.auth.uid == customerId));
-      allow list: if isAdmin();
-      allow create: if isPhoneUser()
-        && request.auth.uid == customerId
-        && isValidId(customerId)
-        && isValidCustomerProfile(incoming(), customerId)
-        && incoming().phoneE164 == request.auth.token.phone_number
-        && incoming().status == 'active'
-        && incoming().createdAt == request.time
-        && incoming().lastLoginAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isValidId(customerId)
-        && isValidCustomerProfile(incoming(), customerId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin()
-          || (
-            isPhoneUser()
-            && request.auth.uid == customerId
-            && incoming().phoneE164 == existing().phoneE164
-            && incoming().phoneE164 == request.auth.token.phone_number
-            && incoming().mobile == existing().mobile
-            && incoming().status == existing().status
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'lastLoginAt', 'updatedAt'])
-          )
-        );
-      allow delete: if false;
-    }
-
     match /bookings/{bookingId} {
-      allow get: if isValidBookingId(bookingId)
-        && (
-          isAdmin()
-          || (isPhoneUser() && 'customerUid' in existing() && existing().customerUid == request.auth.uid)
-        );
-      allow list: if isAdmin() || (isPhoneUser() && resource.data.customerUid == request.auth.uid);
+      allow get: if isAdmin() && isValidBookingId(bookingId);
+      allow list: if isAdmin();
       allow create: if isValidBookingId(bookingId)
         && isValidBooking(incoming())
         && incoming().bookingId == bookingId
-        && (!('customerUid' in incoming()) || (isSignedIn() && incoming().customerUid == request.auth.uid))
         && incoming().paymentStatus == 'Payment Verification Pending'
         && incoming().bookingStatus in ['Booking Submitted', 'Payment Verification Pending']
         && (!('adminNotes' in incoming()) || incoming().adminNotes == '')
@@ -1300,18 +1228,13 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(lockId);
     }
 
-    // Private Bike Rental Booking Requests (Admin or Authenticated Owner Read Only; Never Auto-Confirmed)
+    // Private Bike Rental Booking Requests (Admin Read Only; Never Auto-Confirmed)
     match /rental_bookings/{bookingId} {
-      allow get: if isValidRentalBookingId(bookingId)
-        && (
-          isAdmin()
-          || (isPhoneUser() && 'customerUid' in existing() && existing().customerUid == request.auth.uid)
-        );
-      allow list: if isAdmin() || (isPhoneUser() && resource.data.customerUid == request.auth.uid);
+      allow get: if isAdmin() && isValidRentalBookingId(bookingId);
+      allow list: if isAdmin();
       allow create: if isValidRentalBookingId(bookingId)
         && isValidRentalBooking(incoming())
         && incoming().bookingId == bookingId
-        && (!('customerUid' in incoming()) || (isSignedIn() && incoming().customerUid == request.auth.uid))
         && incoming().bookingStatus == 'Booking Request Submitted'
         && incoming().paymentStatus == 'Payment Verification Pending'
         && incoming().depositStatus == 'Not Collected'
@@ -1407,18 +1330,13 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(allocId);
     }
 
-    // Private Room Booking Requests (Admin or Authenticated Owner Read Only; Never Auto-Confirmed)
+    // Private Room Booking Requests (Admin Read Only; Never Auto-Confirmed)
     match /room_bookings/{bookingId} {
-      allow get: if isValidRoomBookingId(bookingId)
-        && (
-          isAdmin()
-          || (isPhoneUser() && 'customerUid' in existing() && existing().customerUid == request.auth.uid)
-        );
-      allow list: if isAdmin() || (isPhoneUser() && resource.data.customerUid == request.auth.uid);
+      allow get: if isAdmin() && isValidRoomBookingId(bookingId);
+      allow list: if isAdmin();
       allow create: if isValidRoomBookingId(bookingId)
         && isValidRoomBooking(incoming())
         && incoming().bookingId == bookingId
-        && (!('customerUid' in incoming()) || (isSignedIn() && incoming().customerUid == request.auth.uid))
         && incoming().paymentStatus == 'Payment Verification Pending'
         && incoming().bookingStatus in ['Booking Submitted', 'Payment Verification Pending']
         && (!('adminNotes' in incoming()) || incoming().adminNotes == '')

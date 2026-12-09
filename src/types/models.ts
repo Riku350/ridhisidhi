@@ -240,22 +240,10 @@ export interface TimelineEntry {
   note?: string;
 }
 
-export interface CustomerProfile {
-  uid: string;
-  mobile: string; // 10-digit Indian mobile number
-  phoneE164: string; // Verified E.164 phone number e.g. +919876543210
-  name: string;
-  status: 'active' | 'disabled';
-  createdAt?: unknown;
-  lastLoginAt?: unknown;
-  updatedAt?: unknown;
-}
-
 export interface BookingRecord {
   id?: string;
   bookingId: string;
   lookupKey: string;
-  customerUid?: string;
   serviceId: string;
   serviceName: string;
   serviceCategory: ServiceCategory;
@@ -463,7 +451,6 @@ export interface RentalBookingRecord {
   id?: string;
   bookingId: string; // RSBR-YYYY-XXXXXX
   lookupKey: string;
-  customerUid?: string;
   vehicleId: string;
   vehicleName: string;
   vehicleBrand: string;
@@ -626,7 +613,6 @@ export interface RoomBookingRecord {
   id?: string;
   bookingId: string; // RSRM-YYYY-XXXXXX
   lookupKey: string;
-  customerUid?: string;
   roomId: string;
   roomName: string;
   roomCategory: RoomCategory;

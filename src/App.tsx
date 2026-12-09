@@ -85,9 +85,6 @@ const ExplorePage = lazy(() =>
 const TrackBookingPage = lazy(() =>
   import('./components/TrackBookingPage').then((m) => ({ default: m.TrackBookingPage }))
 );
-const PhoneLoginPage = lazy(() =>
-  import('./components/PhoneLoginPage').then((m) => ({ default: m.PhoneLoginPage }))
-);
 const GallerySection = lazy(() =>
   import('./components/GalleryAndPages').then((m) => ({ default: m.GallerySection }))
 );
@@ -114,7 +111,6 @@ const VALID_ROUTES: ActiveRoute[] = [
   'travel',
   'gallery',
   'track',
-  'login',
   'contact',
   'about',
   'privacy',
@@ -1046,16 +1042,6 @@ export default function App() {
               rooms={rooms}
               prefillBookingId={trackPrefill.bookingId}
               prefillMobile={trackPrefill.mobile}
-              onGoToLogin={() => navigate('login')}
-              onExploreServices={() => navigate('explore')}
-            />
-          )}
-
-          {route === 'login' && (
-            <PhoneLoginPage
-              settings={settings}
-              onSuccessGoToMyBookings={() => navigate('track')}
-              onGoHome={() => navigate('home')}
             />
           )}
 

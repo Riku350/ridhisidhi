@@ -18,10 +18,6 @@ import {
   computeLookupHashWithFallback,
   prepareRoomBookingWithFallback,
 } from './bookingEngine';
-import {
-  getActiveCustomerUid,
-  syncCustomerNameFromBookingBestEffort,
-} from './customerAuth';
 import type {
   Offer,
   PaymentStatus,
@@ -588,15 +584,12 @@ export async function submitRoomBooking(input: SubmitRoomBookingInput): Promise<
 
   const batch = writeBatch(db);
 
-  const customerUid = getActiveCustomerUid();
-
   // 1. Private Room Booking record
   batch.set(
     doc(db, 'room_bookings', bookingId),
     stripUndefined({
       bookingId,
       lookupKey,
-      customerUid,
       roomId: room.id,
       roomName: room.name,
       roomCategory: room.category,
@@ -678,7 +671,6 @@ export async function submitRoomBooking(input: SubmitRoomBookingInput): Promise<
 
   try {
     await batch.commit();
-    void syncCustomerNameFromBookingBestEffort(input.customerName);
   } catch (err) {
     console.error('Room booking commit failed:', err);
     // Check whether an actual slot allocation conflict occurred rather than masking validation errors

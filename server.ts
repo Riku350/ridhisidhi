@@ -1114,7 +1114,6 @@ async function startServer() {
   interface FirebaseAppletConfig {
     projectId?: string;
     storageBucket?: string;
-    apiKey?: string;
   }
 
   function loadFirebaseConfig(): FirebaseAppletConfig {
@@ -1130,7 +1129,6 @@ async function startServer() {
   const firebaseCfg = loadFirebaseConfig();
   const FIREBASE_PROJECT_ID = firebaseCfg.projectId || '';
   const FIREBASE_STORAGE_BUCKET = firebaseCfg.storageBucket || '';
-  const FIREBASE_WEB_API_KEY = firebaseCfg.apiKey || '';
 
   // Cached Firebase Storage bucket status check (real GCS HTTP probe, never invented bucket name)
   let storageStatusCache: {
@@ -1197,89 +1195,6 @@ async function startServer() {
   app.get('/api/storage/status', async (req, res) => {
     const force = req.query.refresh === '1';
     const status = await probeFirebaseStorageBucket(force);
-    res.json(status);
-  });
-
-  // Cached Firebase Phone Auth provider diagnostic (checks real Identity Toolkit status without sending any SMS)
-  let phoneStatusCache: {
-    projectId: string;
-    phoneProviderEnabled: boolean | null;
-    authorizedDomains: string[];
-    checkedAt: number;
-    detail: string;
-  } | null = null;
-
-  async function probeFirebasePhoneAuthStatus(force = false) {
-    const now = Date.now();
-    if (!force && phoneStatusCache && now - phoneStatusCache.checkedAt < 60_000) {
-      return phoneStatusCache;
-    }
-    if (!FIREBASE_WEB_API_KEY || !FIREBASE_PROJECT_ID) {
-      phoneStatusCache = {
-        projectId: FIREBASE_PROJECT_ID,
-        phoneProviderEnabled: null,
-        authorizedDomains: [],
-        checkedAt: now,
-        detail: 'Firebase project configuration is incomplete.',
-      };
-      return phoneStatusCache;
-    }
-
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 6000);
-      const [projRes, probeRes] = await Promise.all([
-        fetch(
-          `https://identitytoolkit.googleapis.com/v1/projects?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
-          { method: 'GET', signal: controller.signal }
-        ),
-        fetch(
-          `https://identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({}),
-            signal: controller.signal,
-          }
-        ),
-      ]);
-      clearTimeout(timeout);
-
-      const projJson = (await projRes.json().catch(() => ({}))) as { authorizedDomains?: string[] };
-      const probeJson = (await probeRes.json().catch(() => ({}))) as {
-        error?: { message?: string };
-      };
-      const errMsg = (probeJson.error?.message || '').toUpperCase();
-      const disabled = errMsg.includes('OPERATION_NOT_ALLOWED');
-      const enabled = !disabled && (errMsg.includes('MISSING_PHONE_NUMBER') || errMsg.includes('INVALID_PHONE_NUMBER') || errMsg.includes('CAPTCHA') || probeRes.ok);
-
-      phoneStatusCache = {
-        projectId: FIREBASE_PROJECT_ID,
-        phoneProviderEnabled: disabled ? false : enabled ? true : null,
-        authorizedDomains: Array.isArray(projJson.authorizedDomains) ? projJson.authorizedDomains : [],
-        checkedAt: now,
-        detail: disabled
-          ? `Phone Authentication is currently disabled in Firebase Console for project ${FIREBASE_PROJECT_ID}.`
-          : enabled
-            ? 'Firebase Phone Authentication provider is enabled.'
-            : 'Unable to confirm Phone Auth status.',
-      };
-      return phoneStatusCache;
-    } catch {
-      phoneStatusCache = {
-        projectId: FIREBASE_PROJECT_ID,
-        phoneProviderEnabled: null,
-        authorizedDomains: [],
-        checkedAt: now,
-        detail: 'Could not reach Firebase Auth status endpoint.',
-      };
-      return phoneStatusCache;
-    }
-  }
-
-  app.get('/api/auth/phone-status', async (req, res) => {
-    const force = req.query.refresh === '1';
-    const status = await probeFirebasePhoneAuthStatus(force);
     res.json(status);
   });
 
